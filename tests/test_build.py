@@ -1,5 +1,5 @@
 """Offline tests. All vulnerability data here is invented."""
-import copy, json, sys, tempfile, tomllib, unittest
+import copy, json, sys, tempfile, tomllib, unittest, urllib.error
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
@@ -36,12 +36,13 @@ def nvd_doc(rows):
 def feed(host, name):
     t = ago(days=1).strftime("%a, %d %b %Y %H:%M:%S GMT")
     return f"""<?xml version="1.0"?><rss version="2.0"><channel><title>x</title>
-<item><title>Sample headline from {name} &lt;b&gt;bold&lt;/b&gt;</title><link>https://{host}/a</link><pubDate>{t}</pubDate></item>
+<item><title>Sample headline from {name} &lt;b&gt;bold&lt;/b&gt;</title><link>http://{host}/a?at_medium=RSS&amp;id=1</link><pubDate>{t}</pubDate><description>&lt;p&gt;A cyber attack hit Sampleton Borough Council.&lt;/p&gt;</description></item>
+<item><title>Sample football result</title><link>https://{host}/b</link><pubDate>{t}</pubDate></item>
 <item><title>Planted</title><link>https://evil.example/{host}</link><pubDate>{t}</pubDate></item>
 <item><title>Script</title><link>javascript:alert(1)</link><pubDate>{t}</pubDate></item></channel></rss>""".encode()
 
 
-def fake_get(fail=(), ransom="Unknown"):
+def fake_get(fail=(), ransom="Unknown", published=None):
     def get(url, headers=None):
         if any(f in url for f in fail):
             raise OSError("down")
@@ -54,12 +55,50 @@ def fake_get(fail=(), ransom="Unknown"):
                      "Sample plugin flaw exposes stored settings to signed-in users."]
             rows = [(20000 + i, [9.8, 8.1, 5.4, None, 3.1, 7.2][i % 6], "Primary", kinds[i % 3]) for i in range(60)]
             return json.dumps(nvd_doc(rows)).encode()
+        if "news/index.json" in url or "/news/20" in url:
+            if published is None:
+                raise urllib.error.HTTPError(url, 404, "none", {}, None)
+            return (published / "news" / url.rsplit("/", 1)[1]).read_bytes()
         s = next(s for s in CFG["news"] if s["url"] == url)
         return feed(s["link_hosts"][0], s["name"])
     return get
 
 
 class Tests(unittest.TestCase):
+    def archive(self):
+        idx = json.loads((self.out / "news/index.json").read_text())
+        return idx, [i for m in idx["months"] for i in json.loads((self.out / f"news/{m}.json").read_text())]
+
+    def test_news_archive(self):
+        self.run_build()
+        idx, items = self.archive()
+        self.assertTrue(all(i["l"].endswith("?id=1") or i["l"].endswith("/b") for i in items))
+        self.assertTrue(any("Sampleton" in i["x"] and "<" not in i["x"] for i in items))
+        self.assertFalse(any(i["s"].startswith("bbc") and "football" in i["t"] for i in items))
+        self.assertTrue(any(i["s"] == "register" and "football" in i["t"] for i in items))
+        self.assertEqual({s["country"] for s in idx["sources"].values()}, {"UK", "US", "EU", "Canada", "Slovakia", "Israel"})
+        self.assertIn('href="news.html"', (self.out / "index.html").read_text())
+
+    def test_archive_survives_lost_cache_but_never_gets_wiped(self):
+        import shutil
+        self.run_build()
+        saved = Path(self.t.name) / "live"; shutil.copytree(self.out, saved); shutil.rmtree(self.cache)
+        later = NOW + timedelta(days=3)
+        self.run_build(now=later, published=saved, fail=tuple(s["url"] for s in CFG["news"]))
+        idx, items = self.archive()
+        self.assertGreater(len(items), 20); self.assertEqual(idx["started"], "2026-12-16")
+        shutil.rmtree(self.cache)
+        with self.assertRaises(SystemExit):
+            self.run_build(now=later, fail=("news/index.json",))
+
+    def test_archive_drops_old_items_and_removed_sources(self):
+        self.run_build()
+        cfg = copy.deepcopy(CFG); cfg["news"] = [s for s in cfg["news"] if s["id"] != "krebs"]
+        b.build(cfg, self.cache, self.out, NOW, fake_get())
+        self.assertNotIn("krebsonsecurity.com", (self.out / "news.html").read_text())
+        self.run_build(now=NOW + timedelta(days=400), fail=tuple(s["url"] for s in CFG["news"]))
+        self.assertEqual(self.archive()[1], [])
+
     def setUp(self):
         self.t = tempfile.TemporaryDirectory(); self.addCleanup(self.t.cleanup)
         self.cache, self.out = Path(self.t.name) / "c", Path(self.t.name) / "o"
@@ -130,8 +169,8 @@ class Tests(unittest.TestCase):
 
     def test_atom_and_dates(self):
         atom = b'<feed xmlns="http://www.w3.org/2005/Atom"><entry><title>T</title><link rel="self" href="https://cisa.gov/s"/><link href="https://cisa.gov/a"/><updated>2026-12-15T10:00:00Z</updated></entry></feed>'
-        items, _ = b.parse_feed(atom, {"link_hosts": ["cisa.gov"], "name": "n", "kind": "government"}, NOW)
-        self.assertEqual(items[0]["link"], "https://cisa.gov/a")
+        items, _ = b.parse_feed(atom, {"link_hosts": ["cisa.gov"], "id": "n", "name": "n", "kind": "government"}, NOW)
+        self.assertEqual(items[0]["l"], "https://cisa.gov/a")
         self.assertIsNotNone(b.parse_when("Wed, 08 Apr 2026 18:00:00 CEST"))
         self.assertEqual([b.severity(x) for x in (None, 9, 8.9, 4, 0.1)], ["unscored", "critical", "high", "medium", "low"])
 

@@ -23,17 +23,5 @@ if (form) {
   $("#sev").addEventListener("change", apply);
   apply();
 }
-const kinds = $(".kinds");
-if (kinds) {
-  kinds.hidden = false;
-  const apply = () => {
-    const k = kinds.querySelector(":checked").value;
-    document.querySelectorAll(".news li[data-kind]").forEach((li) => {
-      li.hidden = Boolean(k) && li.dataset.kind !== k;
-    });
-  };
-  kinds.addEventListener("change", apply);
-  apply();
-}
 // If the scheduled build dies, the page must say so rather than look current.
 if (Date.now() - Date.parse($("time").dateTime) > 12 * 3600e3) $("#stale").hidden = false;

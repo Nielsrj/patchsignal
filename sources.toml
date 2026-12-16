@@ -1,5 +1,8 @@
 # The allowlist. Nothing reaches the site unless it comes from here.
 # link_hosts: an item is dropped if its link points anywhere else.
+# country:    where the source is based. This is what the news page's country filter uses.
+# cyber_only: set on general news feeds, so only stories that mention cyber security get in.
+# Never add ransomware leak sites, or trackers that link to them.
 
 [site]
 name = "Patch Signal"                     # working title, change it here
@@ -7,7 +10,9 @@ url = "https://nielsrj.github.io/patchsignal/"   # e.g. "https://you.github.io/p
 cve_days = 3                              # how many days of new CVEs to list
 kev_days = 14                             # how far back "added to the list" goes
 news_days = 14
-news_per_source = 8
+front_page_news = 20
+front_news_per_source = 3                 # keeps one busy source from filling the front page
+archive_days = 365                        # how far back the news page can search
 front_page_cves = 30                      # the rest are on cves.html
 
 [kev]
@@ -22,6 +27,7 @@ url = "https://services.nvd.nist.gov/rest/json/cves/2.0"
 [[news]]
 id = "ncsc-uk"
 name = "NCSC (UK)"
+country = "UK"
 kind = "government"
 url = "https://www.ncsc.gov.uk/api/1/services/v1/all-rss-feed.xml"
 link_hosts = ["ncsc.gov.uk"]
@@ -29,6 +35,7 @@ link_hosts = ["ncsc.gov.uk"]
 [[news]]
 id = "cisa"
 name = "CISA (US)"
+country = "US"
 kind = "government"
 url = "https://www.cisa.gov/cybersecurity-advisories/all.xml"
 link_hosts = ["cisa.gov"]
@@ -36,6 +43,7 @@ link_hosts = ["cisa.gov"]
 [[news]]
 id = "cert-eu"
 name = "CERT-EU"
+country = "EU"
 kind = "government"
 url = "https://cert.europa.eu/publications/security-advisories-rss"
 link_hosts = ["cert.europa.eu"]
@@ -43,10 +51,10 @@ link_hosts = ["cert.europa.eu"]
 [[news]]
 id = "cccs"
 name = "Cyber Centre (Canada)"
+country = "Canada"
 kind = "government"
 url = "https://www.cyber.gc.ca/api/cccs/atom/v1/get?feed=alerts_advisories&lang=en"
 link_hosts = ["cyber.gc.ca"]
-max = 3                                   # mostly re-posted vendor bulletins, would flood the list
 
 # ACSC (Australia) left out: cyber.gov.au timed out on every try from GitHub's servers, Dec 2026.
 
@@ -54,6 +62,7 @@ max = 3                                   # mostly re-posted vendor bulletins, w
 [[news]]
 id = "microsoft"
 name = "Microsoft Security"
+country = "US"
 kind = "company"
 url = "https://www.microsoft.com/en-us/security/blog/feed/"
 link_hosts = ["microsoft.com"]
@@ -61,6 +70,7 @@ link_hosts = ["microsoft.com"]
 [[news]]
 id = "google-ti"
 name = "Google Threat Intelligence"
+country = "US"
 kind = "company"
 url = "https://cloudblog.withgoogle.com/topics/threat-intelligence/rss/"
 link_hosts = ["cloud.google.com", "cloudblog.withgoogle.com"]
@@ -68,6 +78,7 @@ link_hosts = ["cloud.google.com", "cloudblog.withgoogle.com"]
 [[news]]
 id = "talos"
 name = "Cisco Talos"
+country = "US"
 kind = "company"
 url = "https://blog.talosintelligence.com/rss/"
 link_hosts = ["talosintelligence.com"]
@@ -75,6 +86,7 @@ link_hosts = ["talosintelligence.com"]
 [[news]]
 id = "unit42"
 name = "Palo Alto Unit 42"
+country = "US"
 kind = "company"
 url = "https://unit42.paloaltonetworks.com/feed/"
 link_hosts = ["unit42.paloaltonetworks.com"]
@@ -82,6 +94,7 @@ link_hosts = ["unit42.paloaltonetworks.com"]
 [[news]]
 id = "eset"
 name = "ESET Research"
+country = "Slovakia"
 kind = "company"
 url = "https://www.welivesecurity.com/en/rss/feed/"
 link_hosts = ["welivesecurity.com"]
@@ -89,6 +102,7 @@ link_hosts = ["welivesecurity.com"]
 [[news]]
 id = "checkpoint"
 name = "Check Point Research"
+country = "Israel"
 kind = "company"
 url = "https://research.checkpoint.com/feed/"
 link_hosts = ["research.checkpoint.com"]
@@ -96,6 +110,134 @@ link_hosts = ["research.checkpoint.com"]
 [[news]]
 id = "sentinellabs"
 name = "SentinelLabs"
+country = "US"
 kind = "company"
 url = "https://www.sentinelone.com/labs/feed/"
 link_hosts = ["sentinelone.com"]
+
+# ---- Press ----
+[[news]]
+id = "bbc-tech"
+name = "BBC News, Technology"
+country = "UK"
+kind = "press"
+url = "https://feeds.bbci.co.uk/news/technology/rss.xml"
+link_hosts = ["bbc.co.uk", "bbc.com"]
+cyber_only = true
+
+[[news]]
+id = "bbc-uk"
+name = "BBC News, UK"
+country = "UK"
+kind = "press"
+url = "https://feeds.bbci.co.uk/news/uk/rss.xml"
+link_hosts = ["bbc.co.uk", "bbc.com"]
+cyber_only = true
+
+[[news]]
+id = "bbc-england"
+name = "BBC News, England"
+country = "UK"
+kind = "press"
+url = "https://feeds.bbci.co.uk/news/england/rss.xml"
+link_hosts = ["bbc.co.uk", "bbc.com"]
+cyber_only = true
+
+[[news]]
+id = "bbc-scotland"
+name = "BBC News, Scotland"
+country = "UK"
+kind = "press"
+url = "https://feeds.bbci.co.uk/news/scotland/rss.xml"
+link_hosts = ["bbc.co.uk", "bbc.com"]
+cyber_only = true
+
+[[news]]
+id = "bbc-wales"
+name = "BBC News, Wales"
+country = "UK"
+kind = "press"
+url = "https://feeds.bbci.co.uk/news/wales/rss.xml"
+link_hosts = ["bbc.co.uk", "bbc.com"]
+cyber_only = true
+
+[[news]]
+id = "bbc-ni"
+name = "BBC News, Northern Ireland"
+country = "UK"
+kind = "press"
+url = "https://feeds.bbci.co.uk/news/northern_ireland/rss.xml"
+link_hosts = ["bbc.co.uk", "bbc.com"]
+cyber_only = true
+
+[[news]]
+id = "guardian"
+name = "The Guardian"
+country = "UK"
+kind = "press"
+url = "https://www.theguardian.com/technology/data-computer-security/rss"
+link_hosts = ["theguardian.com"]
+
+[[news]]
+id = "register"
+name = "The Register"
+country = "UK"
+kind = "press"
+url = "https://www.theregister.com/security/headlines.atom"
+link_hosts = ["theregister.com"]
+
+[[news]]
+id = "computerweekly"
+name = "Computer Weekly"
+country = "UK"
+kind = "press"
+url = "https://www.computerweekly.com/rss/IT-security.xml"
+link_hosts = ["computerweekly.com"]
+
+[[news]]
+id = "infosecurity"
+name = "Infosecurity Magazine"
+country = "UK"
+kind = "press"
+url = "https://www.infosecurity-magazine.com/rss/news/"
+link_hosts = ["infosecurity-magazine.com"]
+
+[[news]]
+id = "bleeping"
+name = "BleepingComputer"
+country = "US"
+kind = "press"
+url = "https://www.bleepingcomputer.com/feed/"
+link_hosts = ["bleepingcomputer.com"]
+
+[[news]]
+id = "therecord"
+name = "The Record"
+country = "US"
+kind = "press"
+url = "https://therecord.media/feed"
+link_hosts = ["therecord.media"]
+
+[[news]]
+id = "securityweek"
+name = "SecurityWeek"
+country = "US"
+kind = "press"
+url = "https://www.securityweek.com/feed/"
+link_hosts = ["securityweek.com"]
+
+[[news]]
+id = "cyberscoop"
+name = "CyberScoop"
+country = "US"
+kind = "press"
+url = "https://cyberscoop.com/feed/"
+link_hosts = ["cyberscoop.com"]
+
+[[news]]
+id = "krebs"
+name = "Krebs on Security"
+country = "US"
+kind = "press"
+url = "https://krebsonsecurity.com/feed/"
+link_hosts = ["krebsonsecurity.com"]

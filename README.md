@@ -1,6 +1,6 @@
 # Patch Signal
 
-A static site that shows vulnerabilities being exploited now, new CVEs with CVSS ratings, and security news. Government agencies and a short list of security companies only. Python standard library, no dependencies, no server, no database.
+A static site that shows vulnerabilities being exploited now, new CVEs with CVSS ratings, and a searchable news archive. Government agencies, security companies and established press only. No ransomware leak sites, and no trackers that link to them. Python standard library, no dependencies, no server, no database.
 
 ## Put it live
 
@@ -10,7 +10,7 @@ A static site that shows vulnerabilities being exploited now, new CVEs with CVSS
 
 It then refreshes every 2 hours.
 
-**Check the first run.** Open the `python build.py` step. Each source prints `ok` or `FAIL`. The feeds were not reachable where this was written, so this run is the first live test. A failing source never breaks the site, it shows as "Not reached".
+**Check the first run.** Open the `python build.py` step. Each source prints `ok` or `FAIL`. A failing source never breaks the site, it shows as "Not reached".
 
 ## Run it locally
 
@@ -22,7 +22,7 @@ Needs Python 3.11 or later.
 
 ## Change things
 
-- **Sources, site name, time windows:** `sources.toml`. An item is dropped unless its link is on that source's `link_hosts`.
+- **Sources, countries, site name, time windows:** `sources.toml`. An item is dropped unless its link is on that source's `link_hosts`.
 - **Site address:** set `url` in `sources.toml` once you know it. The alert feed uses it as its ID.
 - **Look:** `static/style.css`.
 - **NVD key (optional):** add a repo secret called `NVD_API_KEY` for a higher rate limit.
@@ -33,10 +33,14 @@ Needs Python 3.11 or later.
 - **Unscored CVEs** are counted and shown as unknown, never hidden.
 - **Outages** fall back to the last good copy, with its time shown. If every source fails, nothing is published and the old site stays up.
 - **Newly linked to ransomware** compares each CISA list with the previous one. It starts working from the second run.
+- **News archive:** 12 months, built up from the day the site started. It lives in the build cache and is also published under `/news/`. If the cache is lost, the next build restores it from the live site. If it can't read either, it stops rather than publish an empty archive.
+- **Country filter** is where the source is based, set by `country` in `sources.toml`.
+- **General news feeds** (`cyber_only = true`) are filtered to stories that mention cyber security.
 - **Alerts:** subscribe to `/exploited.xml` in Teams, Slack or any RSS reader.
 
 ## Limits
 
 - GitHub can delay scheduled runs, and it pauses schedules in public repos after 60 days without repo activity. The page warns readers if it is over 12 hours old.
 - This is a news page, not a scanner. It does not know what you run.
-- News shows headlines and links only, never article text.
+- News shows headlines, the short summary from each feed, and a link. Never full articles.
+- A news search with no results does not mean no attack happened. The page says so.

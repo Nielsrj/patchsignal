@@ -14,6 +14,7 @@ import shutil
 import sys
 import time
 import tomllib
+import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -24,6 +25,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 UTC = timezone.utc
 MAX_BYTES = 60_000_000
+CYBER_RE = re.compile(r"cyber|ransomware|malware|phishing|\bhack(s|ed|er|ers|ing)?\b|\bddos\b|denial.of.service"
+                      r"|data (breach|leak|theft)", re.I)
 CVE_RE = re.compile(r"CVE-\d{4}-\d{4,}")
 esc = lambda s: html.escape(str(s if s is not None else ""), quote=True)
 
@@ -52,7 +55,11 @@ def http_get(url, headers=None, tries=3):
             if len(body) > MAX_BYTES:
                 raise ValueError("response too large")
             return body
-        except OSError:   # covers URLError, HTTPError and timeouts
+        except urllib.error.HTTPError as e:
+            if e.code == 404 or attempt == tries - 1:
+                raise
+            time.sleep(8 * (attempt + 1))
+        except OSError:   # covers URLError and timeouts
             if attempt == tries - 1:
                 raise
             time.sleep(8 * (attempt + 1))
@@ -145,6 +152,20 @@ def host_ok(link, allowed):
     return u.scheme == "https" and any(h == a or h.endswith("." + a) for a in allowed)
 
 
+def plain(text, limit):
+    text = re.sub(r"<[^>]*>", " ", html.unescape(text or ""))
+    text = " ".join(html.unescape(text).split())
+    return text if len(text) <= limit else text[:limit].rsplit(" ", 1)[0] + "…"
+
+
+def clean_link(link):
+    """Force https and strip tracking parameters, so one story has one address."""
+    u = urllib.parse.urlsplit(link)
+    q = [(k, v) for k, v in urllib.parse.parse_qsl(u.query) if not k.startswith(("utm_", "at_"))]
+    scheme = "https" if u.scheme == "http" else u.scheme
+    return urllib.parse.urlunsplit((scheme, u.netloc, u.path, urllib.parse.urlencode(q), ""))
+
+
 def parse_feed(raw, src, now):
     """RSS 2.0, RSS 1.0 or Atom. Returns (items, number dropped for off-list links)."""
     # No legitimate feed here needs a DTD, and DTDs are how XML bombs work.
@@ -152,7 +173,7 @@ def parse_feed(raw, src, now):
     if b"<!DOCTYPE" in raw or b"<!ENTITY" in raw or b"\x00" in raw:
         raise ValueError("feed contains a DTD or unexpected encoding, refused")
     local = lambda e: e.tag.rsplit("}", 1)[-1]
-    items, dropped = [], 0
+    items, dropped, seen = [], 0, 0
     for node in ET.fromstring(raw.strip()).iter():
         if local(node) not in ("item", "entry"):
             continue
@@ -165,21 +186,22 @@ def parse_feed(raw, src, now):
                         link = ch.get("href").strip()
                 elif ch.text and not link:
                     link = ch.text.strip()
-            elif n in ("title", "pubDate", "published", "updated", "date"):
+            elif n in ("title", "pubDate", "published", "updated", "date", "description", "summary"):
                 f.setdefault(n, "".join(ch.itertext()))
-        title = re.sub(r"<[^>]+>", "", html.unescape(f.get("title", "")))
-        title = " ".join(title.split())
+        title = plain(f.get("title"), 240)
+        summary = plain(f.get("description") or f.get("summary"), 280)
         when = parse_when(f.get("pubDate") or f.get("published") or f.get("updated") or f.get("date"))
-        if link.startswith("http://"):
-            link = "https://" + link[7:]
         if not (title and link and when):
             continue
+        seen += 1
+        link = clean_link(link)
         if not host_ok(link, src["link_hosts"]):
             dropped += 1
             continue
-        items.append({"title": title[:240], "link": link, "when": min(when, now).isoformat(),
-                      "source": src["name"], "kind": src["kind"]})
-    if not items and not dropped:
+        if src.get("cyber_only") and not CYBER_RE.search(title + " " + summary):
+            continue
+        items.append({"t": title, "x": summary, "l": link, "d": min(when, now).isoformat(), "s": src["id"]})
+    if not seen:
         raise ValueError("feed had no readable items")
     return items, dropped
 
@@ -231,6 +253,47 @@ def track_ransomware(store, before, kev):
     return flips
 
 
+def load_archive(cfg, store, get):
+    """Last run's archive, or the published copy if the build cache has been cleared."""
+    saved = store.read("archive")
+    if saved:
+        return saved["data"]
+    fresh = {"started": store.now.date().isoformat(), "items": []}
+    base = cfg["site"]["url"]
+    if not base:
+        return fresh
+    try:
+        index = json.loads(get(base + "news/index.json"))
+        try:
+            items = [i for m in index["months"] for i in json.loads(get(f"{base}news/{m}.json"))]
+        except urllib.error.HTTPError as e:    # a listed month is missing: not the same as a new site
+            raise OSError(f"month missing: {e}")
+        return {"started": index["started"], "items": items}
+    except urllib.error.HTTPError as e:
+        if e.code == 404:      # nothing published yet
+            return fresh
+        raise SystemExit(f"News archive unreadable ({e}). Not publishing, as that would wipe it.")
+    except (OSError, ValueError) as e:
+        raise SystemExit(f"News archive unreadable ({e}). Not publishing, as that would wipe it.")
+
+
+def update_archive(cfg, store, new, get):
+    archive = load_archive(cfg, store, get)
+    sources = {s["id"]: s for s in cfg["news"]}
+    cutoff = (store.now - timedelta(days=cfg["site"]["archive_days"])).isoformat()
+    merged = {i["l"]: i for i in archive["items"]}
+    for i in new:
+        first = merged.get(i["l"])
+        merged[i["l"]] = {**i, "d": min(i["d"], first["d"])} if first else i
+    # Re-check old items too, so removing a source removes its links everywhere
+    items = [i for i in merged.values() if i["d"] >= cutoff and i["s"] in sources
+             and host_ok(i["l"], sources[i["s"]]["link_hosts"])]
+    items.sort(key=lambda i: i["d"], reverse=True)
+    archive = {"started": archive["started"], "items": items}
+    store.write("archive", archive)
+    return archive
+
+
 def collect_all(cfg, store, get=http_get):
     now, site = store.now, cfg["site"]
     old_kev = store.read("kev")
@@ -243,17 +306,14 @@ def collect_all(cfg, store, get=http_get):
                          lambda: (fetch_nvd(cfg["nvd"]["url"], window, get), ""))
     scores = store.collect("kev_scores", cfg["nvd"]["name"] + ", scores for exploited CVEs",
                            lambda: (fetch_nvd(cfg["nvd"]["url"], {}, get), ""))
-    news = []
-    since = (now - timedelta(days=site["news_days"])).isoformat()
+    new = []
     for src in cfg["news"]:
         def load(src=src):
             items, dropped = parse_feed(get(src["url"]), src, now)
             return items, f"({dropped} dropped, link not on allowlist)" if dropped else ""
-        got = store.collect("news_" + src["id"], src["name"], load) or []
-        got = sorted((i for i in got if i["when"] >= since), key=lambda i: i["when"], reverse=True)
-        news += got[:src.get("max", site["news_per_source"])]
-    news.sort(key=lambda i: i["when"], reverse=True)
-    return {"kev": kev, "cves": cves, "scores": scores or [], "flips": flips, "news": news}
+        new += [i for i in store.collect("feed_" + src["id"], src["name"], load) or [] if "l" in i]
+    archive = update_archive(cfg, store, new, get)
+    return {"kev": kev, "cves": cves, "scores": scores or [], "flips": flips, "archive": archive}
 
 
 # ---------- rendering ----------
@@ -375,10 +435,34 @@ def render(cfg, data, status, now):
 <p class="more"><a href="cves.html">Search all {len(rows):,} CVEs from the last {site["cve_days"]} days</a></p>
 <p class="lede">{unscored}</p>"""
 
-    news_html = "".join(
-        f'<li data-kind="{i["kind"]}"><a href="{esc(i["link"])}">{esc(i["title"])}</a>'
-        f'<span>{esc(i["source"])}, {day(i["when"])}</span></li>' for i in data["news"]
-    ) or f'<li class="empty">No source has published in the last {site["news_days"]} days, or none could be reached.</li>'
+    archive = data["archive"]
+    sources = {s["id"]: s for s in cfg["news"]}
+
+    def news_row(i, excerpt=False):
+        src = sources[i["s"]]
+        text = f'<p>{esc(i["x"])}</p>' if excerpt and i["x"] else ""
+        return (f'<li><a href="{esc(i["l"])}">{esc(i["t"])}</a>{text}'
+                f'<span>{esc(src["name"])} ({esc(src["country"])}), {day(i["d"])}</span></li>')
+
+    since, used, front_news = (now - timedelta(days=site["news_days"])).isoformat(), {}, []
+    for i in archive["items"]:
+        used[i["s"]] = used.get(i["s"], 0) + 1
+        if i["d"] >= since and used[i["s"]] <= site["front_news_per_source"]:
+            front_news.append(i)
+    news_html = "".join(news_row(i) for i in front_news[:site["front_page_news"]]) or (
+        f'<li class="empty">No source has published in the last {site["news_days"]} days, or none could be reached.</li>')
+    places = sorted({s["country"] for s in cfg["news"]}, key=lambda c: (c != "UK", c))
+    place_opts = "".join(f'<option value="{esc(c)}">{esc(c)} sources only</option>' for c in places)
+    news_page = f"""<section id="archive" data-started="{esc(archive["started"])}">
+<p class="lede">Headlines from government agencies, security companies and the press. Search for an organisation, a product or a phrase.</p>
+<form class="filter" hidden><label>Search <input type="search" id="nq" placeholder="Council, company or phrase"></label>
+<label>Country <select id="country"><option value="">All countries</option>{place_opts}</select></label>
+<label>Type <select id="kind"><option value="">All types</option><option value="press">Press</option><option value="government">Government</option><option value="company">Security companies</option></select></label>
+<output id="nshown" aria-live="polite"></output></form>
+<div id="nnone" class="note" hidden></div>
+<ul class="news wide" id="results">{"".join(news_row(i, True) for i in archive["items"][:50])}</ul>
+<button type="button" id="nmore" hidden>Show more</button>
+<p class="lede">Country means where the source is based, not where the incident happened. This site started collecting on {day(archive["started"])} {archive["started"][:4]} and keeps 12 months.</p></section>"""
 
     down = [s for s in status if not s["ok"]]
     warn = ""
@@ -390,17 +474,17 @@ def render(cfg, data, status, now):
                        f'{"Up to date" if s["ok"] else "Not reached"}</span></li>' for s in status)
 
     # A content hash in the address makes browsers fetch changed files at once
-    ver = {f: hashlib.sha256((ROOT / "static" / f).read_bytes()).hexdigest()[:10] for f in ("style.css", "app.js")}
+    ver = {f: hashlib.sha256((ROOT / "static" / f).read_bytes()).hexdigest()[:10] for f in ("style.css", "app.js", "news.js")}
 
-    def shell(title, nav, h1, main):
+    def shell(title, nav, h1, main, script="app.js"):
         return f"""<!DOCTYPE html>
 <html lang="en-GB"><head><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <meta name="description" content="Vulnerabilities being exploited now, new CVEs with ratings, and security news from government agencies and major security companies.">
 <title>{title}</title><link rel="icon" href="icon.svg"><link rel="stylesheet" href="style.css?v={ver["style.css"]}"><link rel="alternate" type="application/atom+xml" title="Exploited vulnerabilities" href="exploited.xml">
-<script src="app.js?v={ver["app.js"]}" defer></script></head><body>
+<script src="{script}?v={ver[script]}" defer></script></head><body>
 <a class="skip" href="#main">Skip to content</a>
 <header><div class="wrap"><p class="brand"><a href="./">{name}</a></p><nav>{nav}<a href="exploited.xml">Alert feed</a></nav>
 <h1>{esc(h1)}</h1>
@@ -417,12 +501,25 @@ def render(cfg, data, status, now):
 {flips_html}
 <section id="new"><h2>New CVEs</h2>{cve_html}</section></div>
 <section id="news"><h2>News</h2>
-<fieldset class="kinds" hidden><legend>Show</legend><label><input type="radio" name="k" value="" checked>All</label><label><input type="radio" name="k" value="government">Government</label><label><input type="radio" name="k" value="company">Companies</label></fieldset>
-<ul class="news">{news_html}</ul></section></div>"""
-    page = shell(name, '<a href="#exploited">Exploited now</a><a href="#new">New CVEs</a><a href="#news">News</a>',
+<ul class="news">{news_html}</ul><p class="more"><a href="news.html">Search all news</a></p></section></div>"""
+    page = shell(name, '<a href="#exploited">Exploited now</a><a href="#new">New CVEs</a><a href="news.html">News</a>',
                  headline, front)
-    full = shell(f"All new CVEs, {name}", '<a href="./">Home</a>', "All new CVEs", f"<section>{full_html}</section>")
-    return page, full, recent
+    full = shell(f"All new CVEs, {name}", '<a href="./">Home</a><a href="news.html">News</a>', "All new CVEs", f"<section>{full_html}</section>")
+    news = shell(f"Cyber news, {name}", '<a href="./">Home</a><a href="cves.html">CVEs</a>', "Cyber news",
+                 news_page, "news.js")
+    return page, full, news, recent
+
+
+def write_archive(cfg, archive, out):
+    out.mkdir()
+    months = {}
+    for i in archive["items"]:
+        months.setdefault(i["d"][:7], []).append(i)
+    for m, items in months.items():
+        (out / f"{m}.json").write_text(json.dumps(items, ensure_ascii=False, separators=(",", ":")), "utf-8")
+    (out / "index.json").write_text(json.dumps({
+        "started": archive["started"], "months": sorted(months, reverse=True),
+        "sources": {s["id"]: {k: s[k] for k in ("name", "kind", "country")} for s in cfg["news"]}}), "utf-8")
 
 
 def render_atom(cfg, data, recent, now):
@@ -448,11 +545,13 @@ def build(cfg, cache, out, now, get=http_get):
     data = collect_all(cfg, store, get)
     if not any(s["ok"] for s in store.status):
         raise SystemExit("Every source failed. Not publishing, so the last good site stays up.")
-    page, full, recent = render(cfg, data, store.status, now)
+    page, full, news, recent = render(cfg, data, store.status, now)
     out = Path(out)
     shutil.rmtree(out, ignore_errors=True)
     shutil.copytree(ROOT / "static", out)
     (out / "index.html").write_text(page, "utf-8")
+    (out / "news.html").write_text(news, "utf-8")
+    write_archive(cfg, data["archive"], out / "news")
     (out / "cves.html").write_text(full, "utf-8")
     (out / "exploited.xml").write_text(render_atom(cfg, data, recent, now), "utf-8")
     return store.status
