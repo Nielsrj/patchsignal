@@ -5,6 +5,7 @@ Standard library only, so there is no dependency tree to patch.
 Run:  python build.py            writes ./public
 Env:  NVD_API_KEY (optional)     raises the NVD rate limit
 """
+import hashlib
 import html
 import json
 import os
@@ -388,6 +389,9 @@ def render(cfg, data, status, now):
     src_html = "".join(f'<li>{esc(s["name"])} <span class="{"up" if s["ok"] else "down"}">'
                        f'{"Up to date" if s["ok"] else "Not reached"}</span></li>' for s in status)
 
+    # A content hash in the address makes browsers fetch changed files at once
+    ver = {f: hashlib.sha256((ROOT / "static" / f).read_bytes()).hexdigest()[:10] for f in ("style.css", "app.js")}
+
     def shell(title, nav, h1, main):
         return f"""<!DOCTYPE html>
 <html lang="en-GB"><head><meta charset="utf-8">
@@ -395,8 +399,8 @@ def render(cfg, data, status, now):
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <meta name="description" content="Vulnerabilities being exploited now, new CVEs with ratings, and security news from government agencies and major security companies.">
-<title>{title}</title><link rel="icon" href="icon.svg"><link rel="stylesheet" href="style.css"><link rel="alternate" type="application/atom+xml" title="Exploited vulnerabilities" href="exploited.xml">
-<script src="app.js" defer></script></head><body>
+<title>{title}</title><link rel="icon" href="icon.svg"><link rel="stylesheet" href="style.css?v={ver["style.css"]}"><link rel="alternate" type="application/atom+xml" title="Exploited vulnerabilities" href="exploited.xml">
+<script src="app.js?v={ver["app.js"]}" defer></script></head><body>
 <a class="skip" href="#main">Skip to content</a>
 <header><div class="wrap"><p class="brand"><a href="./">{name}</a></p><nav>{nav}<a href="exploited.xml">Alert feed</a></nav>
 <h1>{esc(h1)}</h1>
