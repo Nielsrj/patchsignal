@@ -26,7 +26,7 @@ ul{list-style:none;margin:0;padding:0}
 #cves .vuln{content-visibility:auto;contain-intrinsic-size:auto 7rem}
 .vuln p{margin:.3rem 0 0;max-width:68ch}
 .score.score{margin:0;color:#fff;background:var(--unk);padding:.5rem .6rem .55rem;align-self:start;min-height:5.5rem;display:flex;flex-direction:column;justify-content:space-between}
-.score b{font-size:2.1rem;line-height:1;font-variant-numeric:tabular-nums;letter-spacing:-.03em}
+.score b{white-space:nowrap;font-size:1.9rem;line-height:1;font-variant-numeric:tabular-nums;letter-spacing:-.03em}
 .score span{font-size:.85rem;line-height:1.2}
 .score.critical{background:var(--crit)}.score.high{background:var(--high)}.score.medium{background:var(--med)}.score.low{background:var(--low)}
 .score.unscored{background:repeating-linear-gradient(135deg,var(--unk) 0 8px,#4a566c 8px 16px)}
