@@ -441,8 +441,9 @@ def render(cfg, data, status, now):
     def news_row(i, excerpt=False):
         src = sources[i["s"]]
         text = f'<p>{esc(i["x"])}</p>' if excerpt and i["x"] else ""
+        place = "" if f'({src["country"]})' in src["name"] else f' ({esc(src["country"])})'
         return (f'<li><a href="{esc(i["l"])}">{esc(i["t"])}</a>{text}'
-                f'<span>{esc(src["name"])} ({esc(src["country"])}), {day(i["d"])}</span></li>')
+                f'<span>{esc(src["name"])}{place}, {day(i["d"])}</span></li>')
 
     since, used, front_news = (now - timedelta(days=site["news_days"])).isoformat(), {}, []
     for i in archive["items"]:

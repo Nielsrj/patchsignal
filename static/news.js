@@ -28,7 +28,8 @@ function row(i) {
   a.href = i.l.startsWith("https://") ? i.l : "#";
   li.append(a);
   if (i.x) li.append(el("p", i.x));
-  li.append(el("span", `${src.name} (${src.country}), ${day(i.d)}`));
+  const place = src.name.includes(`(${src.country})`) ? "" : ` (${src.country})`;
+  li.append(el("span", `${src.name}${place}, ${day(i.d)}`));
   return li;
 }
 
