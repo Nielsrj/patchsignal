@@ -51,6 +51,8 @@ def fake_get(fail=(), ransom="Unknown", published=None):
         if url.startswith(CFG["nvd"]["url"]):
             if "hasKev" in url:
                 return json.dumps(nvd_doc([(10001, 9.8, "Primary", "d"), (10002, 7.5, "Primary", "d")])).encode()
+            if "cvssV3Severity=CRITICAL" in url:
+                return json.dumps(nvd_doc([(30001, 9.9, "Primary", "Sample older critical."), (20000, 9.8, "Primary", "dup")])).encode()
             kinds = ["Sample web portal flaw lets a remote attacker sign in as any user.", "Sample driver flaw lets a local user gain system rights.",
                      "Sample plugin flaw exposes stored settings to signed-in users."]
             rows = [(20000 + i, [9.8, 8.1, 5.4, None, 3.1, 7.2][i % 6], "Primary", kinds[i % 3]) for i in range(60)]
@@ -111,11 +113,17 @@ class Tests(unittest.TestCase):
         page, st = self.run_build()
         self.assertTrue(all(s["ok"] for s in st))
         self.assertIn("2 vulnerabilities confirmed as exploited in the last 7 days", page)
-        self.assertIn(">9.8<", page); self.assertIn("10 have no score yet", page)
-        full = (self.out / "cves.html").read_text("utf-8")
-        self.assertEqual(full.count("data-sev="), 60)
-        self.assertLessEqual(page.count("data-sev="), CFG["site"]["front_page_cves"])
-        self.assertIn('href="cves.html"', page)
+        self.assertIn(">9.8<", page); self.assertIn("10 of the 60 CVEs from the last 3 days have no score yet", page)
+        rows = json.loads((self.out / "cves.json").read_text("utf-8"))
+        ids = [w["i"] for w in rows]
+        self.assertEqual(len(ids), len(set(ids)))
+        # 60 new, 3 on the exploited list (one added 90 days ago), 1 older critical
+        self.assertEqual(len(ids), 64)
+        self.assertIn("CVE-2099-10003", ids); self.assertIn("CVE-2099-30001", ids)
+        self.assertEqual(ids[0], "CVE-2099-10001")    # recent and used in ransomware
+        for f in ("index.html", "cves.html", "news.html"):
+            for link in ("./", "cves.html", "news.html", "exploited.xml"):
+                self.assertIn(f'<a href="{link}"', (self.out / f).read_text("utf-8").split("</nav>")[0])
         b.ET.fromstring((self.out / "exploited.xml").read_bytes())
 
     def test_untrusted_text_and_links(self):

@@ -304,6 +304,10 @@ def collect_all(cfg, store, get=http_get):
     window = {"pubStartDate": iso(now - timedelta(days=site["cve_days"])), "pubEndDate": iso(now)}
     cves = store.collect("cves", cfg["nvd"]["name"] + ", new CVEs",
                          lambda: (fetch_nvd(cfg["nvd"]["url"], window, get), ""))
+    month = {"pubStartDate": iso(now - timedelta(days=site["critical_days"])), "pubEndDate": iso(now),
+             "cvssV3Severity": "CRITICAL"}
+    criticals = store.collect("criticals", cfg["nvd"]["name"] + ", older critical CVEs",
+                              lambda: (fetch_nvd(cfg["nvd"]["url"], month, get), ""))
     scores = store.collect("kev_scores", cfg["nvd"]["name"] + ", scores for exploited CVEs",
                            lambda: (fetch_nvd(cfg["nvd"]["url"], {}, get), ""))
     new = []
@@ -313,7 +317,7 @@ def collect_all(cfg, store, get=http_get):
             return items, f"({dropped} dropped, link not on allowlist)" if dropped else ""
         new += [i for i in store.collect("feed_" + src["id"], src["name"], load) or [] if "l" in i]
     archive = update_archive(cfg, store, new, get)
-    return {"kev": kev, "cves": cves, "scores": scores or [], "flips": flips, "archive": archive}
+    return {"kev": kev, "cves": cves, "criticals": criticals or [], "scores": scores or [], "flips": flips, "archive": archive}
 
 
 # ---------- rendering ----------
@@ -355,13 +359,38 @@ def render_kev(v, scores):
 <p>US federal agencies have until {day(v["due"]) if v["due"] else "an unstated date"}. That deadline is not binding in the UK, but it shows how urgent CISA thinks this is.</p></details></div></li>"""
 
 
-def render_cve(c, exploited):
-    sev = severity(c["score"])
-    d = c["desc"]
-    d = d if len(d) <= 260 else d[:260].rsplit(" ", 1)[0] + "…"
-    tag = '<strong class="ransom">Being exploited</strong>' if c["id"] in exploited else ""
-    return (f'<li class="vuln" data-sev="{sev}">{score_box(c["score"], c["cvss"])}'
-            f'<div><h3>{nvd_link(c["id"])}</h3><p class="meta"><span>Published {day(c["published"])}</span> {tag}</p>'
+def cve_rows(data, cfg, now):
+    """Everything the CVE page can search: all of CISA's exploited list, every new CVE, older criticals."""
+    kev = {v["id"]: v for v in data["kev"] or []}
+    known = {c["id"]: c for c in data["criticals"] + data["scores"] + (data["cves"] or [])}
+    new = {c["id"] for c in data["cves"] or []}
+    recent = (now - timedelta(days=cfg["site"]["kev_days"])).date().isoformat()
+    rows = []
+    for cid in {*kev, *new, *(c["id"] for c in data["criticals"])}:
+        v, c = kev.get(cid), known.get(cid, {})
+        desc = " ".join(dict.fromkeys(d for d in (v and v["desc"], c.get("desc")) if d))
+        row = {"i": cid, "x": desc[:800], "c": c.get("score"), "v": c.get("cvss"), "p": (c.get("published") or "")[:19]}
+        if v:
+            row |= {"t": v["title"], "n": f'{v["vendor"]} {v["product"]}', "a": v["added"], "r": v["ransomware"]}
+        rows.append(row)
+    score = lambda w: -1 if w["c"] is None else w["c"]
+
+    def rank(w):
+        if w.get("a", "") >= recent:
+            return 2, w["r"], score(w), w["a"]
+        if "a" in w and w["i"] not in new:
+            return 0, w["r"], w["a"], score(w)      # long list of older exploited CVEs goes last until someone searches
+        return 1, score(w), "a" in w, w["p"]
+    return sorted(rows, key=rank, reverse=True)
+
+
+def render_cve(w):
+    d = w["x"] if len(w["x"]) <= 260 else w["x"][:260].rsplit(" ", 1)[0] + "…"
+    head = f'<h3>{esc(w["t"])}</h3>' if w.get("t") else f'<h3>{nvd_link(w["i"])}</h3>'
+    meta = (nvd_link(w["i"]) + " " if w.get("t") else "") + (f'<span>Published {day(w["p"])} {w["p"][:4]}</span>' if w["p"] else "")
+    if "a" in w:
+        meta += f' <strong class="ransom">{"Used in ransomware" if w["r"] else "Being exploited"}</strong>'
+    return (f'<li class="vuln">{score_box(w["c"], w["v"])}<div>{head}<p class="meta">{meta}</p>'
             f'<p>{esc(d)}</p></div></li>')
 
 
@@ -382,8 +411,8 @@ def render(cfg, data, status, now):
     else:
         cut = (now - timedelta(days=site["kev_days"])).date().isoformat()
         week = (now - timedelta(days=7)).date().isoformat()
-        # newest day first; within a day, ransomware then highest score
-        ordered = sorted(kev, key=lambda v: (v["added"], v["ransomware"],
+        # ransomware first, then newest day, then highest score
+        ordered = sorted(kev, key=lambda v: (v["ransomware"], v["added"],
                                              scores.get(v["id"], {}).get("score") or 0), reverse=True)
         recent = [v for v in ordered if v["added"] >= cut]
         n = sum(v["added"] >= week for v in kev)
@@ -401,38 +430,31 @@ def render(cfg, data, status, now):
                       + "".join(f'<li>{nvd_link(f["id"])} {esc(by_id[f["id"]]["title"])} '
                                 f'<span>spotted {day(f["on"])}</span></li>' for f in flips) + "</ul></section>")
 
-    exploited = set(by_id)
+    rows = cve_rows(data, cfg, now)
+    missing = ('<p class="warn">The NVD could not be reached, so new CVEs are missing. '
+               'Check <a href="https://nvd.nist.gov/vuln/search">the NVD directly</a>.</p>') if cves is None else ""
+    full_html = f"""{missing}<form class="filter" hidden><label>Search <input type="search" id="q" placeholder="Product, vendor or CVE"></label>
+<label>Show <select id="set"><option value="">All CVEs</option><option value="exploited">Exploited only</option><option value="ransomware">Used in ransomware</option></select></label>
+<label>Rating <select id="sev"><option value="">All ratings</option><option value="critical">Critical</option><option value="critical high">Critical and high</option><option value="unscored">Not scored yet</option></select></label>
+<output id="shown" aria-live="polite"></output></form>
+<div id="none" class="note" hidden></div>
+<ul class="list" id="cves">{"".join(render_cve(w) for w in rows[:50])}</ul>
+<button type="button" id="more" hidden>Show more</button>
+<p class="lede">This page covers all {len(by_id):,} CVEs on CISA's exploited list, every CVE published in the last {site["cve_days"]} days, and critical ones from the last {site["critical_days"]} days. For anything else, <a href="https://nvd.nist.gov/vuln/search">search the NVD</a>.</p>"""
     if cves is None:
-        cve_html = ('<p class="empty">The NVD could not be reached, so new CVEs are missing. '
-                    'Check <a href="https://nvd.nist.gov/vuln/search">the NVD directly</a>.</p>')
-        full_html = cve_html
+        cve_html = missing
     else:
-        rows = sorted(cves, key=lambda c: c["published"], reverse=True)
-        rows.sort(key=lambda c: (c["id"] not in exploited, -(c["score"] if c["score"] is not None else -1)))
-        count = {s: sum(severity(c["score"]) == s for c in rows)
-                 for s in ("critical", "high", "medium", "low", "unscored")}
-        opts = "".join(f'<option value="{v}">{t}</option>' for v, t in (
-            ("critical high", f'Critical and high ({count["critical"] + count["high"]:,})'),
-            ("critical", f'Critical only ({count["critical"]:,})'),
-            ("unscored", f'Not scored yet ({count["unscored"]:,})'),
-            ("", f"Everything ({len(rows):,})")))
-        unscored = f'{count["unscored"]:,} {"has" if count["unscored"] == 1 else "have"} no score yet, which means unknown, not safe.'
-        total = f'{plural(len(rows), "CVE")} published in the last {site["cve_days"]} days. {unscored}'
-        full_html = f"""<p class="lede">{total}</p>
-<form class="filter" hidden><label>Search <input type="search" id="q" placeholder="Product, vendor or CVE"></label>
-<label>Rating <select id="sev">{opts}</select></label><output id="shown" aria-live="polite"></output></form>
-<ul class="list" id="cves">{"".join(render_cve(c, exploited) for c in rows)}</ul>
-<p class="empty" id="none" hidden>No CVEs match. Clear the search or pick a wider rating.</p>"""
+        n = sum(c["score"] is None for c in cves)
+        unscored = f'{n:,} of the {len(cves):,} CVEs from the last {site["cve_days"]} days {"has" if n == 1 else "have"} no score yet, which means unknown, not safe.'
         since = (now - timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%S")
-        top = [c for c in rows if c["published"] >= since
-               and (c["id"] in exploited or severity(c["score"]) == "critical")]
+        top = [w for w in rows if w["p"] >= since and ("a" in w or severity(w["c"]) == "critical")]
         shown = top[:site["front_page_cves"]]
         lead = (f'{plural(len(top), "critical or exploited CVE")} published in the last 24 hours'
                 + (f", showing the top {len(shown)}" if len(shown) < len(top) else "") + "."
                 if top else "No critical or exploited CVEs published in the last 24 hours.")
         cve_html = f"""<p class="lede">{lead}</p>
-<ul class="list">{"".join(render_cve(c, exploited) for c in shown)}</ul>
-<p class="more"><a href="cves.html">Search all {len(rows):,} CVEs from the last {site["cve_days"]} days</a></p>
+<ul class="list">{"".join(render_cve(w) for w in shown)}</ul>
+<p class="more"><a href="cves.html">Search {len(rows):,} CVEs</a></p>
 <p class="lede">{unscored}</p>"""
 
     archive = data["archive"]
@@ -475,21 +497,23 @@ def render(cfg, data, status, now):
                        f'{"Up to date" if s["ok"] else "Not reached"}</span></li>' for s in status)
 
     # A content hash in the address makes browsers fetch changed files at once
-    ver = {f: hashlib.sha256((ROOT / "static" / f).read_bytes()).hexdigest()[:10] for f in ("style.css", "app.js", "news.js")}
+    ver = {f: hashlib.sha256((ROOT / "static" / f).read_bytes()).hexdigest()[:10] for f in ("style.css", "app.js", "news.js", "cves.js")}
 
-    def shell(title, nav, h1, main, script="app.js"):
+    def shell(title, here, h1, main, script="app.js", extra=""):
+        nav = "".join(f'<a href="{u}"{' aria-current="page"' if u == here else ""}>{t}</a>' for u, t in (
+            ("./", "Home"), ("cves.html", "Search CVEs"), ("news.html", "Search news"), ("exploited.xml", "Alert feed")))
         return f"""<!DOCTYPE html>
 <html lang="en-GB"><head><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'self'">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <meta name="description" content="Vulnerabilities being exploited now, new CVEs with ratings, and security news from government agencies and major security companies.">
 <title>{title}</title><link rel="icon" href="icon.svg"><link rel="stylesheet" href="style.css?v={ver["style.css"]}"><link rel="alternate" type="application/atom+xml" title="Exploited vulnerabilities" href="exploited.xml">
 <script src="{script}?v={ver[script]}" defer></script></head><body>
 <a class="skip" href="#main">Skip to content</a>
-<header><div class="wrap"><p class="brand"><a href="./">{name}</a></p><nav>{nav}<a href="exploited.xml">Alert feed</a></nav>
+<header><div class="wrap"><p class="brand"><a href="./">{name}</a></p><nav>{nav}</nav>
 <h1>{esc(h1)}</h1>
-<p class="updated">Last updated <time datetime="{now.isoformat()}">{stamp(now)}</time><span id="stale" hidden>. This page has stopped refreshing, so check the sources directly.</span></p></div></header>
+<p class="updated">Last updated <time datetime="{now.isoformat()}">{stamp(now)}</time><span id="stale" hidden>. This page has stopped refreshing, so check the sources directly.</span></p>{extra}</div></header>
 <main id="main" class="wrap">{warn}
 {main}</main>
 <footer><div class="wrap"><h2>Sources</h2><ul class="sources">{src_html}</ul>
@@ -503,12 +527,12 @@ def render(cfg, data, status, now):
 <section id="new"><h2>New CVEs</h2>{cve_html}</section></div>
 <section id="news"><h2>News</h2>
 <ul class="news">{news_html}</ul><p class="more"><a href="news.html">Search all news</a></p></section></div>"""
-    page = shell(name, '<a href="#exploited">Exploited now</a><a href="#new">New CVEs</a><a href="news.html">News</a>',
-                 headline, front)
-    full = shell(f"All new CVEs, {name}", '<a href="./">Home</a><a href="news.html">News</a>', "All new CVEs", f"<section>{full_html}</section>")
-    news = shell(f"Cyber news, {name}", '<a href="./">Home</a><a href="cves.html">CVEs</a>', "Cyber news",
+    page = shell(name, "./", headline, front, extra="""<form class="jump" action="cves.html"><label for="jump">Search CVEs</label>
+<div><input type="search" id="jump" name="q" placeholder="Product, vendor or CVE" required><button>Search</button></div></form>""")
+    full = shell(f"Search CVEs, {name}", "cves.html", "Search CVEs", f"<section>{full_html}</section>", "cves.js")
+    news = shell(f"Cyber news, {name}", "news.html", "Cyber news",
                  news_page, "news.js")
-    return page, full, news, recent
+    return page, full, news, rows, recent
 
 
 def write_archive(cfg, archive, out):
@@ -546,13 +570,14 @@ def build(cfg, cache, out, now, get=http_get):
     data = collect_all(cfg, store, get)
     if not any(s["ok"] for s in store.status):
         raise SystemExit("Every source failed. Not publishing, so the last good site stays up.")
-    page, full, news, recent = render(cfg, data, store.status, now)
+    page, full, news, rows, recent = render(cfg, data, store.status, now)
     out = Path(out)
     shutil.rmtree(out, ignore_errors=True)
     shutil.copytree(ROOT / "static", out)
     (out / "index.html").write_text(page, "utf-8")
     (out / "news.html").write_text(news, "utf-8")
     write_archive(cfg, data["archive"], out / "news")
+    (out / "cves.json").write_text(json.dumps(rows, ensure_ascii=False, separators=(",", ":")), "utf-8")
     (out / "cves.html").write_text(full, "utf-8")
     (out / "exploited.xml").write_text(render_atom(cfg, data, recent, now), "utf-8")
     return store.status
