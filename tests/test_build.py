@@ -1,0 +1,136 @@
+"""Offline tests. All vulnerability data here is invented."""
+import copy, json, sys, tempfile, tomllib, unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+import build as b
+
+NOW = datetime(2026, 12, 16, 16, 0, tzinfo=timezone.utc)
+CFG = tomllib.loads((ROOT / "sources.toml").read_text("utf-8"))
+ago = lambda **k: NOW - timedelta(**k)
+
+
+def kev_doc(ransom="Unknown"):
+    row = lambda n, title, days, r, desc: {
+        "cveID": f"CVE-2099-{n}", "vendorProject": "ExampleCorp", "product": "Product", "vulnerabilityName": title,
+        "dateAdded": ago(days=days).date().isoformat(), "shortDescription": desc,
+        "requiredAction": "Apply the vendor's fix, or stop using the product if there isn't one.",
+        "dueDate": ago(days=days - 21).date().isoformat(), "knownRansomwareCampaignUse": r}
+    return {"vulnerabilities": [
+        row(10001, "Sample Gateway Command Injection Vulnerability", 1, "Known", "Sample entry. Lets an unauthenticated attacker run commands on the gateway."),
+        row(10002, "Sample Mail Server <script>alert(1)</script> Vulnerability", 4, "Unknown", "Sample entry. Lets an attacker read any mailbox."),
+        row(10003, "Sample Backup Agent Path Traversal Vulnerability", 90, ransom, "Sample entry. Lets an attacker read files outside the backup folder.")]}
+
+
+def nvd_doc(rows):
+    out = []
+    for n, score, typ, desc in rows:
+        m = {} if score is None else {"cvssMetricV31": [
+            {"type": "Secondary", "cvssData": {"baseScore": 1.1}}, {"type": typ, "cvssData": {"baseScore": score}}]}
+        out.append({"cve": {"id": f"CVE-2099-{n}", "published": ago(hours=n % 60).strftime("%Y-%m-%dT%H:%M:%S.000"),
+                            "vulnStatus": "Received", "descriptions": [{"lang": "en", "value": desc}], "metrics": m}})
+    return {"totalResults": len(out), "vulnerabilities": out}
+
+
+def feed(host, name):
+    t = ago(days=1).strftime("%a, %d %b %Y %H:%M:%S GMT")
+    return f"""<?xml version="1.0"?><rss version="2.0"><channel><title>x</title>
+<item><title>Sample headline from {name} &lt;b&gt;bold&lt;/b&gt;</title><link>https://{host}/a</link><pubDate>{t}</pubDate></item>
+<item><title>Planted</title><link>https://evil.example/{host}</link><pubDate>{t}</pubDate></item>
+<item><title>Script</title><link>javascript:alert(1)</link><pubDate>{t}</pubDate></item></channel></rss>""".encode()
+
+
+def fake_get(fail=(), ransom="Unknown"):
+    def get(url, headers=None):
+        if any(f in url for f in fail):
+            raise OSError("down")
+        if url == CFG["kev"]["url"]:
+            return json.dumps(kev_doc(ransom)).encode()
+        if url.startswith(CFG["nvd"]["url"]):
+            if "hasKev" in url:
+                return json.dumps(nvd_doc([(10001, 9.8, "Primary", "d"), (10002, 7.5, "Primary", "d")])).encode()
+            kinds = ["Sample web portal flaw lets a remote attacker sign in as any user.", "Sample driver flaw lets a local user gain system rights.",
+                     "Sample plugin flaw exposes stored settings to signed-in users."]
+            rows = [(20000 + i, [9.8, 8.1, 5.4, None, 3.1, 7.2][i % 6], "Primary", kinds[i % 3]) for i in range(60)]
+            return json.dumps(nvd_doc(rows)).encode()
+        s = next(s for s in CFG["news"] if s["url"] == url)
+        return feed(s["link_hosts"][0], s["name"])
+    return get
+
+
+class Tests(unittest.TestCase):
+    def setUp(self):
+        self.t = tempfile.TemporaryDirectory(); self.addCleanup(self.t.cleanup)
+        self.cache, self.out = Path(self.t.name) / "c", Path(self.t.name) / "o"
+
+    def run_build(self, now=NOW, **k):
+        st = b.build(copy.deepcopy(CFG), self.cache, self.out, now, fake_get(**k))
+        return (self.out / "index.html").read_text("utf-8"), st
+
+    def test_happy_path(self):
+        page, st = self.run_build()
+        self.assertTrue(all(s["ok"] for s in st))
+        self.assertIn("2 vulnerabilities confirmed as exploited in the last 7 days", page)
+        self.assertIn(">9.8<", page); self.assertIn("10 have no score yet", page)
+        b.ET.fromstring((self.out / "exploited.xml").read_bytes())
+
+    def test_untrusted_text_and_links(self):
+        page, _ = self.run_build()
+        self.assertNotIn("<script>alert", page)
+        self.assertNotIn("evil.example", page); self.assertNotIn("javascript:", page)
+        self.assertFalse(b.host_ok("https://cisa.gov.evil.example/x", ["cisa.gov"]))
+        self.assertFalse(b.host_ok("https://cisa.gov@evil.example/x", ["cisa.gov"]))
+        self.assertTrue(b.host_ok("https://www.cisa.gov/x", ["cisa.gov"]))
+
+    def test_xml_bomb_refused(self):
+        bomb = b'<!DOCTYPE x [<!ENTITY a "b">]><rss/>'
+        for raw in (bomb, bomb.decode().encode("utf-16")):
+            with self.assertRaises(ValueError):
+                b.parse_feed(raw, CFG["news"][0], NOW)
+
+    def test_outage_without_history_is_not_reported_as_safe(self):
+        page, _ = self.run_build(fail=("known_exploited",))
+        self.assertIn("does not mean nothing is being exploited", page)
+        self.assertNotIn("No new vulnerabilities confirmed", page)
+
+    def test_outage_uses_last_good_copy_and_says_so(self):
+        self.run_build()
+        page, _ = self.run_build(now=NOW + timedelta(hours=2), fail=("known_exploited", "ncsc"))
+        self.assertIn("2 sources could not be reached", page)
+        self.assertIn("CVE-2099-10001", page); self.assertIn("16:00 UTC copy", page)
+
+    def test_total_outage_does_not_publish(self):
+        with self.assertRaises(SystemExit):
+            self.run_build(fail=("https",))
+
+    def test_silent_ransomware_change(self):
+        page, _ = self.run_build()
+        self.assertNotIn("Newly linked to ransomware", page)
+        page, _ = self.run_build(now=NOW + timedelta(hours=2), ransom="Known")
+        self.assertIn("Newly linked to ransomware", page)
+        self.assertIn("now linked to ransomware", (self.out / "exploited.xml").read_text())
+
+    def test_nvd_paging(self):
+        seen = []
+        def get(url, h):
+            seen.append(url)
+            d = nvd_doc([(30000 + len(seen), 5, "Primary", "d")]); d["totalResults"] = 2001
+            return json.dumps(d).encode()
+        real, b.time.sleep = b.time.sleep, lambda s: None
+        try:
+            self.assertEqual(len(b.fetch_nvd("https://x", {}, get)), 2)
+        finally:
+            b.time.sleep = real
+        self.assertIn("startIndex=2000", seen[1])
+
+    def test_atom_and_dates(self):
+        atom = b'<feed xmlns="http://www.w3.org/2005/Atom"><entry><title>T</title><link rel="self" href="https://cisa.gov/s"/><link href="https://cisa.gov/a"/><updated>2026-12-15T10:00:00Z</updated></entry></feed>'
+        items, _ = b.parse_feed(atom, {"link_hosts": ["cisa.gov"], "name": "n", "kind": "government"}, NOW)
+        self.assertEqual(items[0]["link"], "https://cisa.gov/a")
+        self.assertIsNotNone(b.parse_when("Wed, 08 Apr 2026 18:00:00 CEST"))
+        self.assertEqual([b.severity(x) for x in (None, 9, 8.9, 4, 0.1)], ["unscored", "critical", "high", "medium", "low"])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,49 @@
+:root{--page:#fff;--band:#dfe8f5;--ink:#14233f;--soft:#50607c;--line:#ccd6e4;--link:#1849b4;
+--crit:#8c1237;--high:#b8430f;--med:#785d00;--low:#2c6a55;--unk:#56637a;--warn:#fff1c9;color-scheme:light dark}
+@media(prefers-color-scheme:dark){:root{--page:#14203a;--band:#1f3155;--ink:#eef3fb;--soft:#b3c1d8;--line:#38496b;--link:#a5c4ff;--unk:#5d6b84;--warn:#4c3d0c}}
+*{box-sizing:border-box}[hidden]{display:none!important}
+html{scroll-padding-top:1rem}
+body{margin:0;background:var(--page);color:var(--ink);font:1rem/1.55 "Atkinson Hyperlegible Next","Atkinson Hyperlegible","Segoe UI",system-ui,sans-serif;overflow-wrap:break-word}
+a{color:var(--link);text-underline-offset:.18em}
+:focus-visible{outline:3px solid var(--link);outline-offset:2px}
+.wrap{max-width:76rem;margin:auto;padding-inline:1.25rem}
+.skip{position:absolute;left:-99rem}.skip:focus{left:1rem;top:1rem;background:var(--page);padding:.5rem}
+header{background:var(--band);padding-block:1.1rem 2rem}
+header .wrap{display:grid;grid-template-columns:1fr auto;align-items:baseline;gap:.25rem 2rem}
+.brand{font-weight:700;font-size:1.15rem;margin:0}
+nav{display:flex;flex-wrap:wrap;gap:0 1.25rem}nav a{color:inherit;padding-block:.35rem}
+h1{grid-column:1/-1;font-size:clamp(1.9rem,1.2rem + 3.1vw,3.4rem);line-height:1.08;letter-spacing:-.022em;max-width:21ch;margin:1.75rem 0 .5rem;text-wrap:balance}
+.updated{grid-column:1/-1;margin:0;color:var(--soft)}
+#stale{color:var(--ink);font-weight:700}
+h2{font-size:1.6rem;line-height:1.2;margin:0 0 .25rem;letter-spacing:-.01em}
+h3{font-size:1.08rem;line-height:1.35;margin:0}
+main{padding-block:2rem 3rem}section+section{margin-top:3rem}
+.cols{display:grid;gap:3rem}
+@media(min-width:62rem){.cols{grid-template-columns:minmax(0,1fr) 21rem;gap:4rem}}
+.lede{margin:0 0 1.1rem;color:var(--soft);max-width:65ch}
+ul{list-style:none;margin:0;padding:0}
+.vuln{display:grid;grid-template-columns:5.5rem minmax(0,1fr);gap:1.1rem;margin-bottom:1.5rem}
+#cves .vuln{content-visibility:auto;contain-intrinsic-size:auto 7rem}
+.vuln p{margin:.3rem 0 0;max-width:68ch}
+.score.score{margin:0;color:#fff;background:var(--unk);padding:.5rem .6rem .55rem;align-self:start;min-height:5.5rem;display:flex;flex-direction:column;justify-content:space-between}
+.score b{font-size:2.1rem;line-height:1;font-variant-numeric:tabular-nums;letter-spacing:-.03em}
+.score span{font-size:.85rem;line-height:1.2}
+.score.critical{background:var(--crit)}.score.high{background:var(--high)}.score.medium{background:var(--med)}.score.low{background:var(--low)}
+.score.unscored{background:repeating-linear-gradient(135deg,var(--unk) 0 8px,#4a566c 8px 16px)}
+.meta{display:flex;flex-wrap:wrap;gap:0 1rem;color:var(--soft)}
+.ransom{color:var(--ink);background:var(--warn);padding-inline:.4rem}
+summary{cursor:pointer;color:var(--link);padding-block:.35rem;width:fit-content}
+.flips{background:var(--band);padding:1.25rem}.flips p{margin:0 0 .6rem}.flips span{color:var(--soft)}
+.filter{display:flex;flex-wrap:wrap;gap:.75rem 1rem;align-items:end;margin-bottom:1.5rem}
+.filter label{display:grid;gap:.2rem;flex:1 1 13rem}
+input[type=search],select{font:inherit;color:inherit;background:var(--page);border:1px solid var(--soft);border-radius:4px;padding:.55rem .6rem;width:100%;min-height:2.9rem}
+output{flex-basis:100%;color:var(--soft)}
+.kinds{border:0;padding:0;margin:.4rem 0 1rem;display:flex;flex-wrap:wrap;gap:0 1.1rem}.kinds legend{position:absolute;clip-path:inset(50%)}
+.kinds label{display:flex;gap:.4rem;align-items:center;min-height:2.5rem}
+.news li{padding-block:.7rem;border-top:1px solid var(--line)}.news a{font-weight:600;line-height:1.35;display:block}.news span{color:var(--soft);font-size:.92rem}
+.warn{background:var(--warn);padding:.8rem 1rem;margin:0 0 2rem}
+.empty{padding:1rem 0;color:var(--soft)}
+footer{background:var(--band);padding-block:2rem 2.5rem}footer h2{font-size:1.2rem}footer p{max-width:75ch;margin:1rem 0 0}
+.sources{columns:20rem;column-gap:3rem}.sources li{break-inside:avoid;display:flex;justify-content:space-between;gap:1rem;padding-block:.2rem}
+.sources span{white-space:nowrap}.up{color:var(--soft)}.down{font-weight:700}
+@media(max-width:40rem){header .wrap{grid-template-columns:minmax(0,1fr)}h1{margin-top:1.1rem}}

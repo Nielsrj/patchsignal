@@ -1,0 +1,104 @@
+# The allowlist. Nothing reaches the site unless it comes from here.
+# link_hosts: an item is dropped if its link points anywhere else.
+
+[site]
+name = "Patch Signal"                     # working title, change it here
+url = ""                                  # e.g. "https://you.github.io/patch-signal/" (used in the alert feed)
+cve_days = 3                              # how many days of new CVEs to list
+kev_days = 14                             # how far back "added to the list" goes
+news_days = 14
+news_per_source = 8
+
+[kev]
+name = "CISA Known Exploited Vulnerabilities"
+url = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
+
+[nvd]
+name = "NIST National Vulnerability Database"
+url = "https://services.nvd.nist.gov/rest/json/cves/2.0"
+
+# ---- Government ----
+[[news]]
+id = "ncsc-uk"
+name = "NCSC (UK)"
+kind = "government"
+url = "https://www.ncsc.gov.uk/api/1/services/v1/all-rss-feed.xml"
+link_hosts = ["ncsc.gov.uk"]
+
+[[news]]
+id = "cisa"
+name = "CISA (US)"
+kind = "government"
+url = "https://www.cisa.gov/cybersecurity-advisories/all.xml"
+link_hosts = ["cisa.gov"]
+
+[[news]]
+id = "cert-eu"
+name = "CERT-EU"
+kind = "government"
+url = "https://cert.europa.eu/publications/security-advisories-rss"
+link_hosts = ["cert.europa.eu"]
+
+[[news]]
+id = "cccs"
+name = "Cyber Centre (Canada)"
+kind = "government"
+url = "https://www.cyber.gc.ca/api/cccs/atom/v1/get?feed=alerts_advisories&lang=en"
+link_hosts = ["cyber.gc.ca"]
+
+[[news]]
+id = "acsc"
+name = "ACSC (Australia)"
+kind = "government"
+url = "https://www.cyber.gov.au/rss/alerts"
+link_hosts = ["cyber.gov.au"]
+
+# ---- Security companies (research teams, not marketing blogs) ----
+[[news]]
+id = "microsoft"
+name = "Microsoft Security"
+kind = "company"
+url = "https://www.microsoft.com/en-us/security/blog/feed/"
+link_hosts = ["microsoft.com"]
+
+[[news]]
+id = "google-ti"
+name = "Google Threat Intelligence"
+kind = "company"
+url = "https://cloudblog.withgoogle.com/topics/threat-intelligence/rss/"
+link_hosts = ["cloud.google.com", "cloudblog.withgoogle.com"]
+
+[[news]]
+id = "talos"
+name = "Cisco Talos"
+kind = "company"
+url = "https://blog.talosintelligence.com/rss/"
+link_hosts = ["talosintelligence.com"]
+
+[[news]]
+id = "unit42"
+name = "Palo Alto Unit 42"
+kind = "company"
+url = "https://unit42.paloaltonetworks.com/feed/"
+link_hosts = ["unit42.paloaltonetworks.com"]
+
+[[news]]
+id = "eset"
+name = "ESET Research"
+kind = "company"
+url = "https://www.welivesecurity.com/en/rss/feed/"
+link_hosts = ["welivesecurity.com"]
+
+[[news]]
+id = "checkpoint"
+name = "Check Point Research"
+kind = "company"
+url = "https://research.checkpoint.com/feed/"
+link_hosts = ["research.checkpoint.com"]
+
+[[news]]
+id = "sentinellabs"
+name = "SentinelLabs"
+kind = "company"
+url = "https://www.sentinelone.com/labs/feed/"
+link_hosts = ["sentinelone.com"]
