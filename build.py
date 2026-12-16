@@ -294,6 +294,21 @@ def update_archive(cfg, store, new, get):
     return archive
 
 
+def load_criticals(cfg, store, new, get):
+    """Critical CVEs from the last month. NVD's own severity filter misses vendor-supplied scores,
+    so read the whole month once a week, filter here, and add each run's new ones in between."""
+    now, iso = store.now, lambda d: d.strftime("%Y-%m-%dT%H:%M:%S.000")
+    start = iso(now - timedelta(days=cfg["site"]["critical_days"]))
+    old, full = store.read("criticals"), store.read("criticals_full")
+    if old and full and full["at"] > (now - timedelta(days=7)).isoformat():
+        rows = old["data"] + new
+    else:
+        rows = fetch_nvd(cfg["nvd"]["url"], {"pubStartDate": start, "pubEndDate": iso(now)}, get) + new
+        store.write("criticals_full", True)
+    latest = {c["id"]: c for c in rows}
+    return [c for c in latest.values() if severity(c["score"]) == "critical" and c["published"] >= start]
+
+
 def collect_all(cfg, store, get=http_get):
     now, site = store.now, cfg["site"]
     old_kev = store.read("kev")
@@ -304,10 +319,8 @@ def collect_all(cfg, store, get=http_get):
     window = {"pubStartDate": iso(now - timedelta(days=site["cve_days"])), "pubEndDate": iso(now)}
     cves = store.collect("cves", cfg["nvd"]["name"] + ", new CVEs",
                          lambda: (fetch_nvd(cfg["nvd"]["url"], window, get), ""))
-    month = {"pubStartDate": iso(now - timedelta(days=site["critical_days"])), "pubEndDate": iso(now),
-             "cvssV3Severity": "CRITICAL"}
     criticals = store.collect("criticals", cfg["nvd"]["name"] + ", older critical CVEs",
-                              lambda: (fetch_nvd(cfg["nvd"]["url"], month, get), ""))
+                              lambda: (load_criticals(cfg, store, cves or [], get), ""))
     scores = store.collect("kev_scores", cfg["nvd"]["name"] + ", scores for exploited CVEs",
                            lambda: (fetch_nvd(cfg["nvd"]["url"], {}, get), ""))
     new = []

@@ -42,6 +42,9 @@ def feed(host, name):
 <item><title>Script</title><link>javascript:alert(1)</link><pubDate>{t}</pubDate></item></channel></rss>""".encode()
 
 
+calls = []
+
+
 def fake_get(fail=(), ransom="Unknown", published=None):
     def get(url, headers=None):
         if any(f in url for f in fail):
@@ -51,8 +54,10 @@ def fake_get(fail=(), ransom="Unknown", published=None):
         if url.startswith(CFG["nvd"]["url"]):
             if "hasKev" in url:
                 return json.dumps(nvd_doc([(10001, 9.8, "Primary", "d"), (10002, 7.5, "Primary", "d")])).encode()
-            if "cvssV3Severity=CRITICAL" in url:
-                return json.dumps(nvd_doc([(30001, 9.9, "Primary", "Sample older critical."), (20000, 9.8, "Primary", "dup")])).encode()
+            if "pubStartDate=2026-11-16" in url:
+                calls.append(url)
+                return json.dumps(nvd_doc([(30001, 9.9, "Primary", "Sample older critical."), (30002, 8.0, "Primary", "not critical"),
+                                           (20000, 9.8, "Primary", "dup")])).encode()
             kinds = ["Sample web portal flaw lets a remote attacker sign in as any user.", "Sample driver flaw lets a local user gain system rights.",
                      "Sample plugin flaw exposes stored settings to signed-in users."]
             rows = [(20000 + i, [9.8, 8.1, 5.4, None, 3.1, 7.2][i % 6], "Primary", kinds[i % 3]) for i in range(60)]
@@ -161,6 +166,13 @@ class Tests(unittest.TestCase):
         page, _ = self.run_build(now=NOW + timedelta(hours=2), ransom="Known")
         self.assertIn("Newly linked to ransomware", page)
         self.assertIn("now linked to ransomware", (self.out / "exploited.xml").read_text())
+
+    def test_month_of_criticals_is_read_weekly_not_every_run(self):
+        self.run_build(); calls.clear()
+        self.run_build(now=NOW + timedelta(hours=2))
+        self.assertEqual(calls, [])
+        ids = [w["i"] for w in json.loads((self.out / "cves.json").read_text("utf-8"))]
+        self.assertIn("CVE-2099-30001", ids); self.assertNotIn("CVE-2099-30002", ids)
 
     def test_nvd_paging(self):
         seen = []
