@@ -1,4 +1,4 @@
-# Patch Signal
+# Patch This First
 
 A static site that shows vulnerabilities being exploited now, new CVEs with CVSS ratings, and a searchable news archive. Government agencies, security companies and established press only. No ransomware leak sites, and no trackers that link to them. Python standard library, no dependencies, no server, no database.
 

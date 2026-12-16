@@ -49,7 +49,7 @@ def http_get(url, headers=None, tries=3):
     for attempt in range(tries):
         try:
             req = urllib.request.Request(url, headers={
-                "User-Agent": "patch-signal/1.0 (static site builder)", **(headers or {})})
+                "User-Agent": "patch-this-first/1.0 (static site builder)", **(headers or {})})
             with OPENER.open(req, timeout=60) as r:
                 body = r.read(MAX_BYTES + 1)
             if len(body) > MAX_BYTES:
@@ -569,7 +569,7 @@ def render_atom(cfg, data, recent, now):
                  by_id[f["id"]]["desc"]) for f in data["flips"] if f["id"] in by_id]
     entries.sort(key=lambda e: e[2], reverse=True)
     body = "".join(
-        f'<entry><id>urn:patch-signal:{esc(i)}:{kind}</id><title>{esc(t)}</title><updated>{when}</updated>'
+        f'<entry><id>urn:patch-this-first:{esc(i)}:{kind}</id><title>{esc(t)}</title><updated>{when}</updated>'
         f'<link href="https://nvd.nist.gov/vuln/detail/{esc(i)}"/><summary>{esc(d)}</summary></entry>'
         for i, kind, when, t, d in entries)
     return (f'<?xml version="1.0" encoding="utf-8"?><feed xmlns="http://www.w3.org/2005/Atom">'

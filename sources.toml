@@ -5,8 +5,8 @@
 # Never add ransomware leak sites, or trackers that link to them.
 
 [site]
-name = "Patch Signal"                     # working title, change it here
-url = "https://nielsrj.github.io/patchsignal/"   # e.g. "https://you.github.io/patch-signal/" (used in the alert feed)
+name = "Patch This First"
+url = "https://nielsrj.github.io/patchsignal/"   # change this when the domain is live
 cve_days = 3                              # how many days of new CVEs to list
 critical_days = 30                        # critical CVEs stay searchable for longer
 kev_days = 14                             # how far back "added to the list" goes
