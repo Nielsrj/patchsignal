@@ -47,3 +47,5 @@ footer{background:var(--band);padding-block:2rem 2.5rem}footer h2{font-size:1.2r
 .sources{columns:20rem;column-gap:3rem}.sources li{break-inside:avoid;display:flex;justify-content:space-between;gap:1rem;padding-block:.2rem}
 .sources span{white-space:nowrap}.up{color:var(--soft)}.down{font-weight:700}
 @media(max-width:40rem){header .wrap{grid-template-columns:minmax(0,1fr)}h1{margin-top:1.1rem}}
+.brand a{color:inherit;text-decoration:none}
+.more{margin:1.5rem 0 .4rem}.more a{display:inline-block;background:var(--band);color:var(--ink);font-weight:600;padding:.8rem 1.1rem}

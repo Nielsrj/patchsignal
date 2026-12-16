@@ -3,11 +3,12 @@
 
 [site]
 name = "Patch Signal"                     # working title, change it here
-url = ""                                  # e.g. "https://you.github.io/patch-signal/" (used in the alert feed)
+url = "https://nielsrj.github.io/patchsignal/"   # e.g. "https://you.github.io/patch-signal/" (used in the alert feed)
 cve_days = 3                              # how many days of new CVEs to list
 kev_days = 14                             # how far back "added to the list" goes
 news_days = 14
 news_per_source = 8
+front_page_cves = 30                      # the rest are on cves.html
 
 [kev]
 name = "CISA Known Exploited Vulnerabilities"
@@ -45,6 +46,7 @@ name = "Cyber Centre (Canada)"
 kind = "government"
 url = "https://www.cyber.gc.ca/api/cccs/atom/v1/get?feed=alerts_advisories&lang=en"
 link_hosts = ["cyber.gc.ca"]
+max = 3                                   # mostly re-posted vendor bulletins, would flood the list
 
 [[news]]
 id = "acsc"

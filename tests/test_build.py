@@ -73,6 +73,10 @@ class Tests(unittest.TestCase):
         self.assertTrue(all(s["ok"] for s in st))
         self.assertIn("2 vulnerabilities confirmed as exploited in the last 7 days", page)
         self.assertIn(">9.8<", page); self.assertIn("10 have no score yet", page)
+        full = (self.out / "cves.html").read_text("utf-8")
+        self.assertEqual(full.count("data-sev="), 60)
+        self.assertLessEqual(page.count("data-sev="), CFG["site"]["front_page_cves"])
+        self.assertIn('href="cves.html"', page)
         b.ET.fromstring((self.out / "exploited.xml").read_bytes())
 
     def test_untrusted_text_and_links(self):
