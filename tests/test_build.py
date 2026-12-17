@@ -222,8 +222,9 @@ class Tests(unittest.TestCase):
     def test_connections(self):
         def near(*products):
             return [(k[1], k[2]) for k in b.connections(CFG, list(products))]
-        self.assertEqual(near(b.slug("Argo Project", "Argo CD")), [("controls", "Argo")])          # CISA's spelling
-        self.assertEqual(near("argoproj/argo-cd"), [("controls", "Argo")])
+        self.assertEqual(near(b.slug("Argo Project", "Argo CD")), [("controls", "Argo CD")])          # CISA's spelling
+        self.assertEqual(near("argoproj/argo-cd"), [("controls", "Argo CD")])
+        self.assertEqual(near("argoproj/argo-workflows"), [("controls", "Argo Workflows")])
         self.assertEqual(near("kubernetes/ingress-nginx"), [("traffic", "ingress-nginx")])          # narrow entry wins
         self.assertEqual(near("kubernetes/kubernetes"), [("direct", "Kubernetes")])
         self.assertEqual(near("evil-argoproj/argo-cd", "microsoft/windows", "linux/linux-kernel"), [])

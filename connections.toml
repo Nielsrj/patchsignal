@@ -51,7 +51,7 @@ hub = "Kubernetes"
 role = "direct"
 name = "Kubernetes"
 match = ["kubernetes/*", "kubernetes-sigs/*", "kubernetes-client/*"]
-why = "Kubernetes itself, or one of the project's own tools."
+why = "The platform, or one of the project's own tools."
 source = "https://kubernetes.io/docs/reference/issues-security/official-cve-feed/"
 
 [[link]]
@@ -97,9 +97,17 @@ source = "https://kubernetes.io/docs/tasks/administer-cluster/coredns/"
 [[link]]
 hub = "Kubernetes"
 role = "controls"
-name = "Argo"
-match = ["argoproj/*", "argo-project/argo-cd"]
-why = "Deploys to clusters. Argo CD has admin rights over its cluster by default."
+name = "Argo Workflows"
+match = ["argoproj/argo-workflows"]
+why = "Runs jobs in a cluster."
+source = "https://github.com/argoproj/argo-workflows"
+
+[[link]]
+hub = "Kubernetes"
+role = "controls"
+name = "Argo CD"
+match = ["argoproj/argo-cd", "argo-project/argo-cd"]
+why = "Deploys to clusters, and has admin rights over its own by default."
 source = "https://argo-cd.readthedocs.io/en/stable/operator-manual/security/"
 
 [[link]]
