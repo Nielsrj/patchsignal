@@ -37,7 +37,7 @@ function draw1(w, full) {
   if (w.f && w.f[0].startsWith("https://")) {
     const link = el("a", new URL(w.f[0]).hostname.replace(/^www\./, ""));
     link.href = w.f[0];
-    fix.append(w.f[1] ? "Official fix page: " : "Official advisory: ", link);
+    fix.append(["Official advisory: ", "Official fix page: ", "Official code fix: "][w.f[1]], link);
   } else fix.textContent = "No official fix page listed yet";
   body.append(fix);
   li.append(box, body);

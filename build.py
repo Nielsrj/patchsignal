@@ -120,7 +120,8 @@ def site_of(host):
 
 
 def fix_link(c):
-    """The vendor's own page about this CVE, or None. Returns [url, NVD tagged it as a patch].
+    """The vendor's own page about this CVE, or None.
+    Returns [url, kind]: 0 advisory, 1 NVD tagged it as a patch, 2 a code change that may not name the CVE.
 
     Trusted if NVD tagged it as the vendor's advisory, or, for records NVD has not tagged,
     if the vendor named in the record filed the link and it is on that vendor's own domain."""
@@ -140,6 +141,9 @@ def fix_link(c):
             continue
         if site_of(host) in NOT_VENDORS:
             continue
+        # anyone can have a GitHub repo, so only a project's own published security advisory counts
+        if host == "github.com" and not GITHUB_ADVISORY.match(u.path):
+            continue
         own_page = (host in OFFICIAL_HOSTS or filed_by_vendor and site_of(host) == filer_site != "github.com"
                     or host == "github.com" and filer == "security-advisories@github.com" and GITHUB_ADVISORY.match(u.path))
         patch = "Patch" in tags
@@ -149,9 +153,10 @@ def fix_link(c):
             rank = 2 if patch else 1
         else:
             continue
-        key = (rank, ref.get("source") == filer, -n)
+        tracker = host.startswith(("bugzilla.", "jira.", "issues.", "bugs."))    # last resort, often needs a login
+        key = (not tracker, rank, ref.get("source") == filer, -n)
         if best is None or key > best[0]:
-            best = key, [url, patch]
+            best = key, [url, 2 if host == "git.kernel.org" else int(patch)]
     return best[1] if best else None
 
 
@@ -352,12 +357,12 @@ def load_criticals(cfg, store, new, get):
     so read the whole month once a day, filter here, and add each run's new ones in between."""
     now, iso = store.now, lambda d: d.strftime("%Y-%m-%dT%H:%M:%S.000")
     start = iso(now - timedelta(days=cfg["site"]["critical_days"]))
-    old, full = store.read("criticals"), store.read("month_read")
+    old, full = store.read("criticals"), store.read("month_read_2")
     if old and full and full["at"] > (now - timedelta(hours=22)).isoformat():
         rows = old["data"] + new
     else:
         rows = fetch_nvd(cfg["nvd"]["url"], {"pubStartDate": start, "pubEndDate": iso(now)}, get) + new
-        store.write("month_read", True)
+        store.write("month_read_2", True)
     latest = {c["id"]: c for c in rows}
     return [c for c in latest.values() if severity(c["score"]) == "critical" and c["published"] >= start]
 
@@ -417,7 +422,7 @@ def fix_html(fix):
     if not fix:
         return '<p class="fix none">No official fix page listed yet</p>'
     host = urllib.parse.urlsplit(fix[0]).hostname.removeprefix("www.")
-    return (f'<p class="fix">{"Official fix page" if fix[1] else "Official advisory"}: '
+    return (f'<p class="fix">{("Official advisory", "Official fix page", "Official code fix")[fix[1]]}: '
             f'<a href="{esc(fix[0])}">{esc(host)}</a></p>')
 
 
@@ -655,6 +660,8 @@ def build(cfg, cache, out, now, get=http_get):
                          ("all exploited", [w for w in rows if "a" in w]), ("everything else", [w for w in rows if "a" not in w])):
         print(f"fix links, {label}: {sum('f' in w for w in group)} of {len(group)}")
     hosts = Counter(urllib.parse.urlsplit(w["f"][0]).hostname for w in rows if "f" in w)
+    print("recently exploited, no link: " + ", ".join(w["i"] for w in rows if "f" not in w
+          and w.get("a", "") >= (now - timedelta(days=cfg["site"]["kev_days"])).date().isoformat()))
     print("fix link hosts: " + ", ".join(f"{h} {n}" for h, n in hosts.most_common(60)))
     out = Path(out)
     shutil.rmtree(out, ignore_errors=True)

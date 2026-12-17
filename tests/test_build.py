@@ -194,6 +194,11 @@ class Tests(unittest.TestCase):
         gh = "https://github.com/proj/app/security/advisories/GHSA-aaaa-bbbb-cccc"
         self.assertEqual(link([(gh, "security-advisories@github.com", [])], "security-advisories@github.com", "proj"), [gh, False])
         self.assertIsNone(link([("https://github.com/proj/app/issues/1", "security-advisories@github.com", [])], "security-advisories@github.com", "github"))
+        self.assertIsNone(link([("https://github.com/someone/writeup/blob/main/x.md", "x", ["Vendor Advisory"])]))
+        mz, adv = "security@mozilla.org", "https://www.mozilla.org/security/advisories/mfsa2026-1/"
+        self.assertEqual(link([("https://bugzilla.mozilla.org/show_bug.cgi?id=1", mz, ["Vendor Advisory", "Patch"]), (adv, mz, ["Vendor Advisory"])], mz, "Mozilla"), [adv, 0])
+        k = "https://git.kernel.org/stable/c/abc"
+        self.assertEqual(link([(k, "kernel", [])], "kernel", "Linux"), [k, 2])
         self.assertEqual(b.site_of("www.example.co.uk"), "example.co.uk")
 
     def test_nvd_paging(self):
