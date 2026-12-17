@@ -88,7 +88,7 @@ name = "Kubernetes project"
 country = "Global"
 kind = "project"
 url = "https://kubernetes.io/docs/reference/issues-security/official-cve-feed/feed.xml"
-link_hosts = ["github.com"]
+link_hosts = ["github.com/kubernetes/"]
 
 [[news]]
 id = "debian"

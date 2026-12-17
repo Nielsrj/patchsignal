@@ -200,7 +200,8 @@ class Tests(unittest.TestCase):
         cfg["watch"] = [{"name": "Example", "vendors": ["examplecorp"]}, {"name": "PHP", "vendors": ["PHP"]},
                         {"name": "Kubernetes", "feed": "kubernetes"}, {"name": "Other", "vendors": ["Product"]}]
         def run(hours=0, post=lambda u, m: sent.append(m), topic=topic, **k):
-            sent.clear(); b.build(cfg, self.cache, self.out, NOW + timedelta(hours=hours), fake_get(**k), topic, post)
+            sent.clear(); b.build(cfg, self.cache, self.out, NOW + timedelta(hours=hours), fake_get(**k))
+            b.alerts(cfg, self.cache, NOW + timedelta(hours=hours), topic, post)
             return [m["title"] for m in sent]
         self.assertEqual(run(topic=""), []); self.assertEqual(run(topic="short"), [])
         def down(u, m): raise OSError("down")
@@ -319,6 +320,39 @@ class Tests(unittest.TestCase):
         self.assertFalse(b.host_ok("https://cisa.gov.evil.example/x", ["cisa.gov"]))
         self.assertFalse(b.host_ok("https://cisa.gov@evil.example/x", ["cisa.gov"]))
         self.assertTrue(b.host_ok("https://www.cisa.gov/x", ["cisa.gov"]))
+        # Python reads these hosts one way and browsers another, or they carry a login
+        for bad in ("https://evil.example\\@www.cisa.gov/x", "https://evil.example%5C@www.cisa.gov/x", "https://u:p@www.cisa.gov/x",
+                    "https://www.cisa.gov\t.evil.example/x", "https:///x", "https://www.cisa.gov:99999/x"):
+            self.assertFalse(b.host_ok(b.clean_link(bad), ["cisa.gov"]), bad)
+        k8s = ["github.com/kubernetes/"]
+        self.assertTrue(b.host_ok("https://github.com/kubernetes/kubernetes/issues/1", k8s))
+        self.assertFalse(b.host_ok("https://github.com/someone/kubernetes/issues/1", k8s))
+        self.assertFalse(b.host_ok("https://github.com/kubernetes-evil/x", k8s))
+
+    def test_links_keep_their_own_query(self):
+        self.assertEqual(b.clean_link("http://x.example/a?id&utm_source=rss&q=a%20b&e="), "https://x.example/a?id&q=a%20b&e=")
+        self.assertEqual(b.clean_link("https://x.example/page?123"), "https://x.example/page?123")
+        self.assertEqual(b.clean_link("https://x.example/a?at_medium=RSS&id=1#top"), "https://x.example/a?id=1")
+
+    def test_keys_never_follow_a_redirect_to_another_host(self):
+        req = b.urllib.request.Request("https://api.github.com/x", headers={"Authorization": "Bearer s", "apiKey": "k", "Accept": "a"})
+        moved = b.HttpsOnly().redirect_request(req, None, 302, "", {}, "https://other.example/y")
+        self.assertEqual({k.lower() for k in moved.headers}, {"accept"})
+        same = b.HttpsOnly().redirect_request(req, None, 302, "", {}, "https://api.github.com/z")
+        self.assertIn("Authorization", same.headers)
+        with self.assertRaises(ValueError):
+            b.HttpsOnly().redirect_request(req, None, 302, "", {}, "http://api.github.com/z")
+
+    def test_bad_date_in_notice_keeps_the_feed(self):
+        raw = php().replace(b"17 December 2026", b"31 February 2026")
+        found = b.parse_notices(raw, CFG["notices"][0], NOW, 7)
+        self.assertTrue(found and found[0]["due"] is None)
+
+    def test_cache_writes_leave_no_spare_files(self):
+        store = b.Store(self.cache, NOW)
+        store.write("k", [1]); store.write("k", [2])
+        self.assertEqual(store.read("k")["data"], [2])
+        self.assertEqual([p.name for p in self.cache.iterdir() if p.suffix == ".tmp"], [])
 
     def test_xml_bomb_refused(self):
         bomb = b'<!DOCTYPE x [<!ENTITY a "b">]><rss/>'
@@ -374,6 +408,7 @@ class Tests(unittest.TestCase):
         self.assertIsNone(link([("https://rapid7.com/blog/x", "cve@rapid7.com", [])], "cve@rapid7.com", "Tenda"))   # researcher filed it
         self.assertIsNone(link([(msrc, ms, ["Vendor Advisory", "Broken Link"])]))
         self.assertIsNone(link([("javascript:alert(1)", ms, ["Vendor Advisory"]), ("http://microsoft.com/x", ms, ["Vendor Advisory"])]))
+        self.assertIsNone(link([("https:///advisory", ms, ["Vendor Advisory"]), ("https://evil.example\\@msrc.microsoft.com/x", ms, [])]))
         gh = "https://github.com/proj/app/security/advisories/GHSA-aaaa-bbbb-cccc"
         self.assertEqual(link([(gh, "security-advisories@github.com", [])], "security-advisories@github.com", "proj"), [gh, False])
         self.assertIsNone(link([("https://github.com/proj/app/issues/1", "security-advisories@github.com", [])], "security-advisories@github.com", "github"))

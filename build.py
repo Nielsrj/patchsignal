@@ -3,9 +3,11 @@
 
 Standard library only, so there is no dependency tree to patch.
 Run:  python build.py            writes ./public
+      python build.py alerts     sends phone alerts for what the last build found. Run it as its own
+                                 step, so the topic is never in the environment while feeds are parsed
 Env:  NVD_API_KEY (optional)     raises the NVD rate limit
       GITHUB_TOKEN (optional)    raises the GitHub advisory rate limit. Actions supplies it
-      NTFY_TOPIC (optional)      turns on phone alerts. Anyone who knows it can read and post, so keep it secret
+      NTFY_TOPIC (optional)      for alerts: turns on phone alerts. Anyone who knows it can read and post, so keep it secret
 """
 import hashlib
 import html
@@ -41,11 +43,19 @@ def load_config():
 
 # ---------- fetching ----------
 
+SECRET_HEADERS = {"authorization", "apikey"}
+
+
 class HttpsOnly(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         if not newurl.startswith("https://"):
             raise ValueError(f"refused redirect to a non-HTTPS address: {newurl}")
-        return super().redirect_request(req, fp, code, msg, headers, newurl)
+        new = super().redirect_request(req, fp, code, msg, headers, newurl)
+        # urllib copies every header to the new address. Keys must not follow a redirect to another host.
+        if new is not None and urllib.parse.urlsplit(newurl).hostname != urllib.parse.urlsplit(req.full_url).hostname:
+            for k in [k for k in new.headers if k.lower() in SECRET_HEADERS]:
+                del new.headers[k]
+        return new
 
 
 OPENER = urllib.request.build_opener(HttpsOnly)
@@ -149,10 +159,10 @@ def fix_link(c):
     best = None
     for n, ref in enumerate(c.get("references") or []):
         tags, url = set(ref.get("tags") or []), ref.get("url", "")
-        u = urllib.parse.urlsplit(url)
-        host = (u.hostname or "").lower()
-        if u.scheme != "https" or u.username or len(u.path) < 2 and not u.query or tags & {"Broken Link", "Not Applicable", "Exploit"}:
+        u = safe_url(url)
+        if not u or len(u.path) < 2 and not u.query or tags & {"Broken Link", "Not Applicable", "Exploit"}:
             continue
+        host = u.hostname.lower()
         if site_of(host) in NOT_VENDORS:
             continue
         # anyone can have a GitHub repo, so only a project's own published security advisory counts
@@ -306,10 +316,35 @@ def parse_when(text):
     return (d if d.tzinfo else d.replace(tzinfo=UTC)).astimezone(UTC)
 
 
+# Python and browsers disagree on these. "https://evil.example\\@cisa.gov/" is cisa.gov to Python, evil.example to a browser.
+UNSAFE_URL = re.compile(r"[\\\s\x00-\x1f\x7f]")
+
+
+def safe_url(link):
+    """The parts of an HTTPS link, or None if it has no host, a login, or characters browsers read differently."""
+    if not isinstance(link, str) or UNSAFE_URL.search(link):
+        return None
+    try:
+        u = urllib.parse.urlsplit(link)
+        u.port      # raises on a malformed port
+    except ValueError:
+        return None
+    if u.scheme != "https" or not u.hostname or "@" in u.netloc:
+        return None
+    return u
+
+
 def host_ok(link, allowed):
-    u = urllib.parse.urlsplit(link)
-    h = (u.hostname or "").lower()
-    return u.scheme == "https" and any(h == a or h.endswith("." + a) for a in allowed)
+    """allowed holds hosts, which cover their subdomains, or host/path prefixes such as github.com/kubernetes/"""
+    u = safe_url(link)
+    if not u:
+        return False
+    h = u.hostname.lower()
+    for a in allowed:
+        host, slash, path = a.partition("/")
+        if (h == host or h.endswith("." + host)) and (not slash or u.path.startswith("/" + path)):
+            return True
+    return False
 
 
 def plain(text, limit):
@@ -321,9 +356,13 @@ def plain(text, limit):
 def clean_link(link):
     """Force https and strip tracking parameters, so one story has one address."""
     u = urllib.parse.urlsplit(link)
-    q = [(k, v) for k, v in urllib.parse.parse_qsl(u.query) if not k.startswith(("utm_", "at_"))]
+    query = u.query
+    parts = query.split("&") if query else []
+    kept = [p for p in parts if not urllib.parse.unquote(p.split("=", 1)[0]).startswith(("utm_", "at_"))]
+    if len(kept) < len(parts):      # only rewrite the query if something came out, so the rest stays exactly as published
+        query = "&".join(kept)
     scheme = "https" if u.scheme == "http" else u.scheme
-    return urllib.parse.urlunsplit((scheme, u.netloc, u.path, urllib.parse.urlencode(q), ""))
+    return urllib.parse.urlunsplit((scheme, u.netloc, u.path, query, ""))
 
 
 def parse_feed(raw, src, now):
@@ -398,9 +437,11 @@ def parse_notices(raw, src, now, days):
         due = until = None
         timed = False
         if m := DUE_RE.search(n["x"]):
-            timed = bool(m[4])
-            due = datetime.strptime(f"{m[1]} {m[2]} {m[3]} {m[4] or '00:00'}", "%d %B %Y %H:%M").replace(tzinfo=UTC)
-            until = m[5]
+            try:
+                due = datetime.strptime(f"{m[1]} {m[2]} {m[3]} {m[4] or '00:00'}", "%d %B %Y %H:%M").replace(tzinfo=UTC)
+                timed, until = bool(m[4]), m[5]
+            except ValueError:      # "31 February" or "25:00": treat as undated rather than lose the whole feed
+                pass
         if (due or n["d"]) < now - timedelta(days=days):
             continue
         rated = re.search(r"highest severity is (critical|high|medium|moderate|low)\b", n["x"], re.I)
@@ -428,8 +469,11 @@ class Store:
             return None
 
     def write(self, key, data):
-        (self.path / f"{key}.json").write_text(
-            json.dumps({"at": self.now.isoformat(), "data": data}), "utf-8")
+        """Write to a spare file, then swap it in, so a run killed halfway never leaves a broken file"""
+        p = self.path / f"{key}.json"
+        tmp = p.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"at": self.now.isoformat(), "data": data}), "utf-8")
+        os.replace(tmp, p)
 
     def collect(self, key, name, fn):
         try:
@@ -604,7 +648,7 @@ def package_html(w):
 def fix_html(fix):
     if not fix:
         return '<p class="fix none">No official fix page listed yet</p>'
-    host = urllib.parse.urlsplit(fix[0]).hostname.removeprefix("www.")
+    host = (urllib.parse.urlsplit(fix[0]).hostname or "").removeprefix("www.")
     return (f'<p class="fix">{("Official advisory", "Official fix page", "Official code fix")[fix[1]]}: '
             f'<a href="{esc(fix[0])}">{esc(host)}</a></p>')
 
@@ -642,7 +686,7 @@ def render_notice(n, now):
         state = '<strong class="ransom">No date given</strong>'
     rated = {"moderate": "medium"}.get(n["rated"], n["rated"])
     done = ("<p>Released so far: " + ", ".join(f'<a href="{esc(d["l"])}">{esc(d["t"])}</a>' for d in n["done"]) + "</p>") if out else ""
-    host = urllib.parse.urlsplit(n["l"]).hostname.removeprefix("www.")
+    host = (urllib.parse.urlsplit(n["l"]).hostname or "").removeprefix("www.")
     return (f'<li class="vuln"><p class="score word {rated or "unscored"}"><b>{"Out" if out else "Soon"}</b>'
             f'<span>{rated.capitalize() if rated else "Not rated"}</span></p><div><h3>{esc(n["vendor"])}: {esc(n["t"])}</h3>'
             f'<p class="meta"><span>Announced {day(n["d"])}</span> <span>{state}</span></p><p>{esc(n["x"])}</p>{done}'
@@ -653,7 +697,7 @@ def render_update(g, kev_ids):
     url, total = g[0]["fix"][0], len(g)
     vendor = Counter(c.get("by", ["", ""])[0] for c in g).most_common(1)[0][0]
     products = {c.get("by", ["", ""])[1] for c in g if c.get("by", ["", ""])[0] == vendor}
-    host = urllib.parse.urlsplit(url).hostname.removeprefix("www.")
+    host = (urllib.parse.urlsplit(url).hostname or "").removeprefix("www.")
     title = vendor or host
     if len(products) == 1 and (p := products.pop()):
         title = p if p.lower().startswith(vendor.lower()) else f"{vendor} {p}"
@@ -760,8 +804,8 @@ def render(cfg, data, status, now):
     rows = cve_rows(data, cfg, now)
     missing = ('<p class="warn">The NVD could not be reached, so new CVEs are missing. '
                'Check <a href="https://nvd.nist.gov/vuln/search">the NVD directly</a>.</p>') if cves is None else ""
-    hub_opts = "".join(f'<optgroup label="{esc(h["name"])}" data-loose="{" ".join(h["loose"])}"><option value="{esc(h["name"])}">{esc(h["name"])} and what is close to it</option>'
-                       + "".join(f'<option value="{esc(h["name"])}/{r}">{esc(t)}</option>' for r, t in h.items() if r not in ("name", "loose", "every", "busy")) + "</optgroup>"
+    hub_opts = "".join(f'<optgroup label="{esc(h["name"])}" data-loose="{esc(" ".join(h["loose"]))}"><option value="{esc(h["name"])}">{esc(h["name"])} and what is close to it</option>'
+                       + "".join(f'<option value="{esc(h["name"])}/{esc(r)}">{esc(t)}</option>' for r, t in h.items() if r not in ("name", "loose", "every", "busy")) + "</optgroup>"
                        for h in cfg["hub"])
     full_html = f"""{missing}<form class="filter" hidden><label>Search <input type="search" id="q" placeholder="Product, vendor or CVE"></label>
 <label>Show <select id="set"><option value="">All CVEs</option><option value="exploited">Exploited only</option><option value="ransomware">Used in ransomware</option></select></label>
@@ -838,7 +882,8 @@ def render(cfg, data, status, now):
     ver = {f: hashlib.sha256((ROOT / "static" / f).read_bytes()).hexdigest()[:10] for f in ("style.css", "app.js", "news.js", "cves.js")}
 
     def shell(title, here, h1, main, script="app.js", extra="", quick=""):
-        nav = "".join(f'<a href="{u}"{' aria-current="page"' if u == here else ""}>{t}</a>' for u, t in (
+        current = ' aria-current="page"'
+        nav = "".join(f'<a href="{u}"{current if u == here else ""}>{t}</a>' for u, t in (
             ("./", "Home"), ("cves.html", "Search CVEs"), ("news.html", "Search news"), ("exploited.xml", "Alert feed")))
         return f"""<!DOCTYPE html>
 <html lang="en-GB"><head><meta charset="utf-8">
@@ -998,7 +1043,7 @@ def send_alerts(cfg, store, data, topic, post=http_post):
     print(f"phone alerts: {sent} sent")
 
 
-def build(cfg, cache, out, now, get=http_get, topic=None, post=http_post):
+def build(cfg, cache, out, now, get=http_get):
     store = Store(cache, now)
     data = collect_all(cfg, store, get)
     if not any(s["ok"] for s in store.status):
@@ -1034,11 +1079,26 @@ def build(cfg, cache, out, now, get=http_get, topic=None, post=http_post):
     (out / "cves.json").write_text(json.dumps(rows, ensure_ascii=False, separators=(",", ":")), "utf-8")
     (out / "cves.html").write_text(full, "utf-8")
     (out / "exploited.xml").write_text(render_atom(cfg, data, recent, now), "utf-8")
-    send_alerts(cfg, store, data, topic, post)
+    # Only what find_alerts reads, for the separate alerts step
+    since = (now - timedelta(days=7)).isoformat()[:10]
+    store.write("alert_input", {"kev": data["kev"], "scores": data["scores"], "flips": data["flips"], "notices": data["notices"],
+                                "archive": {"items": [i for i in data["archive"]["items"] if i["d"] >= since]}})
     return store.status
 
 
+def alerts(cfg, cache, now, topic, post=http_post):
+    store = Store(cache, now)
+    saved = store.read("alert_input")
+    if not saved:
+        return print("FAIL  phone alerts: no build output to read", file=sys.stderr)
+    send_alerts(cfg, store, saved["data"], topic, post)
+
+
 if __name__ == "__main__":
-    config = load_config()
-    build(config, ROOT / "cache", ROOT / "public", datetime.now(UTC).replace(microsecond=0),
-          topic=os.environ.get("NTFY_TOPIC", "").strip())
+    config, started = load_config(), datetime.now(UTC).replace(microsecond=0)
+    if sys.argv[1:] == ["alerts"]:
+        alerts(config, ROOT / "cache", started, os.environ.get("NTFY_TOPIC", "").strip())
+    elif sys.argv[1:]:
+        raise SystemExit("usage: build.py [alerts]")
+    else:
+        build(config, ROOT / "cache", ROOT / "public", started)
