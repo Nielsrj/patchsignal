@@ -8,7 +8,7 @@ A static site that shows vulnerabilities being exploited now, new CVEs with CVSS
 2. In the repo: Settings > Pages > Source: **GitHub Actions**.
 3. Actions tab > Refresh and publish > **Run workflow**.
 
-It then refreshes every 2 hours.
+It is scheduled hourly. GitHub skips or delays some runs, so expect gaps.
 
 **Check the first run.** Open the `python build.py` step. Each source prints `ok` or `FAIL`. A failing source never breaks the site, it shows as "Not reached".
 
@@ -35,6 +35,8 @@ Needs Python 3.11 or later.
 - **Newly linked to ransomware** compares each CISA list with the previous one. It starts working from the second run.
 - **CVE search** covers the whole CISA exploited list, every CVE from the last 3 days, and critical ones from the last 30. Exploited ones always come first.
 - **Fix links** go to the vendor's own page only. A link counts as official if NVD tagged it as the vendor's advisory, or if the vendor named in the CVE filed it on its own domain. Researcher blogs, exploit code and vulnerability databases are never used. No match means "No official fix page listed yet".
+- **Fixes coming soon** reads vendors' own advance notices, listed under `[[notices]]` in `sources.toml`. It shows the due time, then links the security releases once the vendor posts them. Notices go 7 days after the due date.
+- **Big updates** groups 20 or more CVEs that link to the same vendor page, and keeps them for 7 days. They are left out of "New CVEs" unless they are being exploited.
 - **News archive:** 12 months, built up from the day the site started. It lives in the build cache and is also published under `/news/`. If the cache is lost, the next build restores it from the live site. If it can't read either, it stops rather than publish an empty archive.
 - **Country filter** is where the source is based, set by `country` in `sources.toml`.
 - **General news feeds** (`cyber_only = true`) are filtered to stories that mention cyber security.

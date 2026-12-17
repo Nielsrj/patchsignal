@@ -16,6 +16,10 @@ front_news_per_source = 3                 # keeps one busy source from filling t
 archive_days = 365                        # how far back the news page can search
 front_page_cves = 30                      # the rest are on cves.html
 
+notice_days = 7                           # how long an announced fix stays up after its due date
+update_days = 7                           # how long a big update stays on the home page
+update_min = 20                           # CVEs sharing one vendor page before they count as a big update
+
 [kev]
 name = "CISA Known Exploited Vulnerabilities"
 url = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
@@ -23,6 +27,16 @@ url = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabil
 [nvd]
 name = "NIST National Vulnerability Database"
 url = "https://services.nvd.nist.gov/rest/json/cves/2.0"
+
+# ---- Vendors that announce fixes before releasing them ----
+# category: only entries the vendor files under this feed category are read as notices.
+[[notices]]
+id = "php"
+name = "PHP project announcements"
+vendor = "PHP"
+url = "https://www.php.net/feed.atom"
+link_hosts = ["php.net"]
+category = "security"
 
 # ---- Government ----
 [[news]]

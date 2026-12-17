@@ -2,7 +2,7 @@
 --crit:#8c1237;--high:#b8430f;--med:#785d00;--low:#2c6a55;--unk:#56637a;--warn:#fff1c9;color-scheme:light dark}
 @media(prefers-color-scheme:dark){:root{--page:#14203a;--band:#1f3155;--ink:#eef3fb;--soft:#b3c1d8;--line:#38496b;--link:#a5c4ff;--unk:#5d6b84;--warn:#4c3d0c}}
 *{box-sizing:border-box}[hidden]{display:none!important}
-html{scroll-padding-top:1rem}
+html{scroll-padding-top:4.5rem}
 body{margin:0;background:var(--page);color:var(--ink);font:1rem/1.55 "Atkinson Hyperlegible Next","Atkinson Hyperlegible","Segoe UI",system-ui,sans-serif;overflow-wrap:break-word}
 a{color:var(--link);text-underline-offset:.18em}
 :focus-visible{outline:3px solid var(--link);outline-offset:2px}
@@ -53,3 +53,7 @@ button{font:inherit;font-weight:600;color:var(--ink);background:var(--band);bord
 nav [aria-current]{font-weight:700;text-decoration-thickness:3px}
 .jump{grid-column:1/-1;margin-top:1.4rem;max-width:34rem}.jump label{display:block;margin-bottom:.25rem}.jump div{display:flex;gap:.6rem}.jump button{margin:0;background:var(--ink);color:var(--page);border-color:var(--ink)}
 .vuln .fix{font-weight:600}.vuln .fix.none{font-weight:400;color:var(--soft)}
+.score.word b{font-size:1.6rem}
+.quick{position:sticky;top:0;z-index:1;background:var(--page);border-bottom:1px solid var(--line)}
+.quick .wrap{display:flex;width:100%;gap:.25rem 1.4rem;overflow-x:auto;scrollbar-width:none}
+.quick a{white-space:nowrap;font-weight:600;padding-block:.75rem}.quick b{color:var(--soft);font-weight:400;font-variant-numeric:tabular-nums}

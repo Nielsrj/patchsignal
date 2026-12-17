@@ -163,13 +163,16 @@ def fix_link(c):
 def parse_nvd(raw):
     doc = json.loads(raw)
     out = []
+    known = lambda t: t if t and t.lower() not in ("n/a", "unknown", "unspecified") else ""
     for item in doc["vulnerabilities"]:
         c = item["cve"]
         if c.get("vulnStatus") == "Rejected" or not CVE_RE.fullmatch(c["id"]):
             continue
         score, ver = pick_score(c.get("metrics") or {})
         desc = next((d["value"] for d in c.get("descriptions", []) if d["lang"] == "en"), "")
-        out.append({"id": c["id"], "published": c["published"], "score": score, "cvss": ver,
+        made = next((d for a in c.get("affected") or [] if a.get("source") == c.get("sourceIdentifier")
+                     for d in a.get("affectedData") or []), {})
+        out.append({"id": c["id"], "by": [known(made.get("vendor")), known(made.get("product"))], "published": c["published"], "score": score, "cvss": ver,
                     "desc": " ".join(desc.split()), "fix": fix_link(c)})
     return out, doc["totalResults"]
 
@@ -262,6 +265,50 @@ def parse_feed(raw, src, now):
     if not seen:
         raise ValueError("feed had no readable items")
     return items, dropped
+
+
+MONTHS = "January February March April May June July August September October November December".split()
+DUE_RE = re.compile(rf"(\d{{1,2}}) ({'|'.join(MONTHS)}) (\d{{4}})"
+                    r"(?:[^.]{0,30}?(\d{1,2}:\d{2})(?:[^.\d]{1,10}(\d{1,2}:\d{2}))? UTC)?")
+EARLY_RE = re.compile(r"\b(upcoming|advance notice|pre-?announcement)\b", re.I)
+
+
+def parse_notices(raw, src, now, days):
+    """Fixes a vendor has announced before releasing them, and any security releases that followed."""
+    if b"<!DOCTYPE" in raw or b"<!ENTITY" in raw or b"\x00" in raw:
+        raise ValueError("feed contains a DTD or unexpected encoding, refused")
+    ns = "{http://www.w3.org/2005/Atom}"
+    entries = []
+    for e in ET.fromstring(raw.strip()).iter(ns + "entry"):
+        links = [e.findtext(ns + "id") or ""] + [l.get("href", "") for l in e.iter(ns + "link")]
+        link = next((l.strip() for l in links if host_ok(l.strip(), src["link_hosts"])), None)
+        when, body = parse_when(e.findtext(ns + "published") or e.findtext(ns + "updated")), e.find(ns + "content")
+        title, text = plain(e.findtext(ns + "title"), 240), plain("".join(body.itertext()) if body is not None else "", 100_000)
+        if link and when and title:
+            entries.append({"t": title, "x": text, "l": link, "d": when,
+                            "security": any(c.get("term") == src["category"] for c in e.iter(ns + "category"))})
+    if not entries:
+        raise ValueError("feed had no readable entries")
+    out = []
+    for n in entries:
+        if not (n["security"] and EARLY_RE.search(n["t"])):
+            continue
+        due = until = None
+        timed = False
+        if m := DUE_RE.search(n["x"]):
+            timed = bool(m[4])
+            due = datetime.strptime(f"{m[1]} {m[2]} {m[3]} {m[4] or '00:00'}", "%d %B %Y %H:%M").replace(tzinfo=UTC)
+            until = m[5]
+        if (due or n["d"]) < now - timedelta(days=days):
+            continue
+        rated = re.search(r"highest severity is (critical|high|medium|moderate|low)\b", n["x"], re.I)
+        # anything the vendor calls a security release after the notice went out
+        done = [{"t": re.sub(r"\s+Released!?$", "", r["t"]), "l": r["l"]} for r in entries
+                if r["d"] >= n["d"] and re.search(r"\breleased\b", r["t"], re.I) and "security release" in r["x"].lower()]
+        out.append({"vendor": src["vendor"], "t": n["t"], "x": plain(n["x"], 280), "l": n["l"], "d": n["d"].isoformat(),
+                    "due": due and due.isoformat(), "timed": timed, "until": until,
+                    "rated": rated and rated[1].lower(), "done": done})
+    return out
 
 
 # ---------- collecting, with a fallback to the last good copy ----------
@@ -367,6 +414,19 @@ def load_criticals(cfg, store, new, get):
     return [c for c in latest.values() if severity(c["score"]) == "critical" and c["published"] >= start]
 
 
+def track_updates(cfg, store, cves):
+    """Vendor pages that cover many CVEs at once, such as a Chrome release. One entry beats 236."""
+    since = (store.now - timedelta(days=cfg["site"]["update_days"])).strftime("%Y-%m-%dT%H:%M:%S")
+    kept = {c["id"]: c for c in (store.read("week") or {"data": []})["data"] + (cves or [])}
+    kept = [c for c in kept.values() if c["published"] >= since and c.get("fix") and c["fix"][1] != 2]
+    store.write("week", kept)
+    pages = {}
+    for c in kept:
+        pages.setdefault(c["fix"][0], []).append(c)
+    big = [g for g in pages.values() if len(g) >= cfg["site"]["update_min"]]
+    return sorted(big, key=lambda g: max(c["published"] for c in g), reverse=True)
+
+
 def collect_all(cfg, store, get=http_get):
     now, site = store.now, cfg["site"]
     old_kev = store.read("kev")
@@ -381,6 +441,10 @@ def collect_all(cfg, store, get=http_get):
                               lambda: (load_criticals(cfg, store, cves or [], get), ""))
     scores = store.collect("kev_scores", cfg["nvd"]["name"] + ", scores for exploited CVEs",
                            lambda: (fetch_nvd(cfg["nvd"]["url"], {}, get), ""))
+    notices = []
+    for src in cfg["notices"]:
+        notices += store.collect("notice_" + src["id"], src["name"],
+                                 lambda src=src: (parse_notices(get(src["url"]), src, now, site["notice_days"]), "")) or []
     new = []
     for src in cfg["news"]:
         def load(src=src):
@@ -388,7 +452,8 @@ def collect_all(cfg, store, get=http_get):
             return items, f"({dropped} dropped, link not on allowlist)" if dropped else ""
         new += [i for i in store.collect("feed_" + src["id"], src["name"], load) or [] if "l" in i]
     archive = update_archive(cfg, store, new, get)
-    return {"kev": kev, "cves": cves, "criticals": criticals or [], "scores": scores or [], "flips": flips, "archive": archive}
+    return {"kev": kev, "cves": cves, "criticals": criticals or [], "scores": scores or [], "flips": flips, "archive": archive,
+            "notices": notices, "updates": track_updates(cfg, store, cves)}
 
 
 # ---------- rendering ----------
@@ -439,14 +504,55 @@ def render_kev(v, scores):
 <p>US federal agencies have until {day(v["due"]) if v["due"] else "an unstated date"}. That deadline is not binding in the UK, but it shows how urgent CISA thinks this is.</p></details></div></li>"""
 
 
+def render_notice(n, now):
+    out = bool(n["done"])
+    if out:
+        state = f'<strong class="ransom">{esc(n["vendor"])} has released fixes</strong>'
+    elif n["due"]:
+        due = datetime.fromisoformat(n["due"])
+        at = f', {due:%H:%M}{" to " + esc(n["until"]) if n["until"] else ""} UTC' if n["timed"] else ""
+        late = " That time has passed, so check the vendor's site." if n["timed"] and now > due else ""
+        state = f'<strong class="ransom">Due {due:%a} {due.day} {due:%b}{at}</strong>{late}'
+    else:
+        state = '<strong class="ransom">No date given</strong>'
+    rated = {"moderate": "medium"}.get(n["rated"], n["rated"])
+    done = ("<p>Released so far: " + ", ".join(f'<a href="{esc(d["l"])}">{esc(d["t"])}</a>' for d in n["done"]) + "</p>") if out else ""
+    host = urllib.parse.urlsplit(n["l"]).hostname.removeprefix("www.")
+    return (f'<li class="vuln"><p class="score word {rated or "unscored"}"><b>{"Out" if out else "Soon"}</b>'
+            f'<span>{rated.capitalize() if rated else "Not rated"}</span></p><div><h3>{esc(n["vendor"])}: {esc(n["t"])}</h3>'
+            f'<p class="meta"><span>Announced {day(n["d"])}</span> <span>{state}</span></p><p>{esc(n["x"])}</p>{done}'
+            f'<p class="fix">Official notice: <a href="{esc(n["l"])}">{esc(host)}</a></p></div></li>')
+
+
+def render_update(g, kev_ids):
+    url, total = g[0]["fix"][0], len(g)
+    vendor = Counter(c.get("by", ["", ""])[0] for c in g).most_common(1)[0][0]
+    products = {c.get("by", ["", ""])[1] for c in g if c.get("by", ["", ""])[0] == vendor}
+    host = urllib.parse.urlsplit(url).hostname.removeprefix("www.")
+    title = vendor or host
+    if len(products) == 1 and (p := products.pop()):
+        title = p if p.lower().startswith(vendor.lower()) else f"{vendor} {p}"
+    high = sum((c["score"] or 0) >= 9 for c in g)
+    own = sum("(Chromium security severity: Critical)" in c["desc"] for c in g)   # Google's own rating, which is not CVSS
+    hit = sum(c["id"] in kev_ids for c in g)
+    facts = [f"{own:,} rated critical by Google"] if own else []
+    facts.append(f"{high:,} scored critical (9.0 or higher)" if high else "None scored critical so far")
+    tag = f' <strong class="ransom">{hit:,} being exploited</strong>' if hit else ""
+    q = urllib.parse.urlencode({"from": url})
+    return (f'<li class="vuln"><p class="score word {"critical" if high or own else "unscored"}"><b>{total:,}</b><span>CVEs</span></p>'
+            f'<div><h3>{esc(title)}</h3><p class="meta"><span>Published {day(max(c["published"] for c in g))}</span>{tag}</p>'
+            f'<p>{". ".join(facts)}.</p>{fix_html(g[0]["fix"])}'
+            f'<p><a href="cves.html?{esc(q)}">See all {total:,} CVEs</a></p></div></li>')
+
+
 def cve_rows(data, cfg, now):
     """Everything the CVE page can search: all of CISA's exploited list, every new CVE, older criticals."""
     kev = {v["id"]: v for v in data["kev"] or []}
-    known = {c["id"]: c for c in data["criticals"] + data["scores"] + (data["cves"] or [])}
+    known = {c["id"]: c for c in data["criticals"] + data["scores"] + [c for g in data["updates"] for c in g] + (data["cves"] or [])}
     new = {c["id"] for c in data["cves"] or []}
     recent = (now - timedelta(days=cfg["site"]["kev_days"])).date().isoformat()
     rows = []
-    for cid in {*kev, *new, *(c["id"] for c in data["criticals"])}:
+    for cid in {*kev, *new, *(c["id"] for c in data["criticals"]), *(c["id"] for g in data["updates"] for c in g)}:
         v, c = kev.get(cid), known.get(cid, {})
         desc = " ".join(dict.fromkeys(d for d in (v and v["desc"], c.get("desc")) if d))
         row = {"i": cid, "x": desc[:800], "c": c.get("score"), "v": c.get("cvss"), "p": (c.get("published") or "")[:19]}
@@ -522,18 +628,19 @@ def render(cfg, data, status, now):
 <div id="none" class="note" hidden></div>
 <ul class="list" id="cves">{"".join(render_cve(w) for w in rows[:50])}</ul>
 <button type="button" id="more" hidden>Show more</button>
-<p class="lede">This page covers all {len(by_id):,} CVEs on CISA's exploited list, every CVE published in the last {site["cve_days"]} days, and critical ones from the last {site["critical_days"]} days. For anything else, <a href="https://nvd.nist.gov/vuln/search">search the NVD</a>.</p>
+<p class="lede">This page covers all {len(by_id):,} CVEs on CISA's exploited list, every CVE published in the last {site["cve_days"]} days, critical ones from the last {site["critical_days"]} days, and big updates from the last {site["update_days"]}. For anything else, <a href="https://nvd.nist.gov/vuln/search">search the NVD</a>.</p>
 <p class="lede">Fix links go to the vendor's own page about that CVE. Read it to find the update for your version. This site does not test fixes or know what you have installed.</p>"""
+    top, grouped = [], {c["id"] for g in data["updates"] for c in g}
     if cves is None:
         cve_html = missing
     else:
         n = sum(c["score"] is None for c in cves)
         unscored = f'{n:,} of the {len(cves):,} CVEs from the last {site["cve_days"]} days {"has" if n == 1 else "have"} no score yet, which means unknown, not safe.'
         since = (now - timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%S")
-        top = [w for w in rows if w["p"] >= since and ("a" in w or severity(w["c"]) == "critical")]
+        top = [w for w in rows if w["p"] >= since and ("a" in w or w["i"] not in grouped and severity(w["c"]) == "critical")]
         shown = top[:site["front_page_cves"]]
         lead = (f'{plural(len(top), "critical or exploited CVE")} published in the last 24 hours'
-                + (f", showing the top {len(shown)}" if len(shown) < len(top) else "") + "."
+                + (f", showing the top {len(shown)}" if len(shown) < len(top) else "") + "." + (" Those in big updates are listed above instead." if grouped else "")
                 if top else "No critical or exploited CVEs published in the last 24 hours.")
         cve_html = f"""<p class="lede">{lead}</p>
 <ul class="list">{"".join(render_cve(w) for w in shown)}</ul>
@@ -582,7 +689,7 @@ def render(cfg, data, status, now):
     # A content hash in the address makes browsers fetch changed files at once
     ver = {f: hashlib.sha256((ROOT / "static" / f).read_bytes()).hexdigest()[:10] for f in ("style.css", "app.js", "news.js", "cves.js")}
 
-    def shell(title, here, h1, main, script="app.js", extra=""):
+    def shell(title, here, h1, main, script="app.js", extra="", quick=""):
         nav = "".join(f'<a href="{u}"{' aria-current="page"' if u == here else ""}>{t}</a>' for u, t in (
             ("./", "Home"), ("cves.html", "Search CVEs"), ("news.html", "Search news"), ("exploited.xml", "Alert feed")))
         return f"""<!DOCTYPE html>
@@ -596,7 +703,7 @@ def render(cfg, data, status, now):
 <a class="skip" href="#main">Skip to content</a>
 <header><div class="wrap"><p class="brand"><a href="./">{name}</a></p><nav>{nav}</nav>
 <h1>{esc(h1)}</h1>
-<p class="updated">Last updated <time datetime="{now.isoformat()}">{stamp(now)}</time><span id="stale" hidden>. This page has stopped refreshing, so check the sources directly.</span></p>{extra}</div></header>
+<p class="updated">Last updated <time datetime="{now.isoformat()}">{stamp(now)}</time><span id="stale" hidden>. This page has stopped refreshing, so check the sources directly.</span></p>{extra}</div></header>{quick}
 <main id="main" class="wrap">{warn}
 {main}</main>
 <footer><div class="wrap"><h2>Sources</h2><ul class="sources">{src_html}</ul>
@@ -604,14 +711,33 @@ def render(cfg, data, status, now):
 <p>This product uses the NVD API but is not endorsed or certified by the NVD. Headlines link to their publishers. This site is independent of every organisation listed.</p></div></footer>
 </body></html>"""
 
+    notices = sorted(data["notices"], key=lambda n: n["due"] or n["d"])
+    soon, done = [n for n in notices if not n["done"]], [n for n in notices if n["done"]]
+    early = ""
+    if notices:
+        early = (f'<section id="soon"><h2>{"Fixes coming soon" if soon else "Fixes just released"}</h2><p class="lede">'
+                 "Security fixes the vendor announced in advance. Details and CVE numbers usually follow the release.</p>"
+                 f'<ul class="list">{"".join(render_notice(n, now) for n in soon + done)}</ul></section>')
+    big = ""
+    if data["updates"]:
+        big = (f'<section id="big"><h2>Big updates</h2><p class="lede">{site["update_min"]} or more CVEs on one vendor page, '
+               f'from the last {site["update_days"]} days.</p><ul class="list">'
+               f'{"".join(render_update(g, set(by_id)) for g in data["updates"])}</ul></section>')
+    jumps = [("new", "New CVEs", len(top)), ("exploited", "Exploited", len(recent)),
+             ("soon", "Coming soon" if soon else "Just released", len(notices)), ("big", "Big updates", len(data["updates"])), ("news", "News", 0)]
+    quick = ('<nav class="quick" aria-label="On this page"><div class="wrap">' + "".join(
+        f'<a href="#{i}">{t}{f" <b>{n:,}</b>" if n else ""}</a>' for i, t, n in jumps
+        if i in ("new", "exploited", "news") or n) + "</div></nav>")
     front = f"""<div class="cols"><div>
+{early}
 <section id="exploited"><h2>Exploited now</h2><p class="lede">On CISA's confirmed list. Fix these before anything else. Fix links go to the vendor's own site.</p>{kev_html}</section>
 {flips_html}
+{big}
 <section id="new"><h2>New CVEs</h2>{cve_html}</section></div>
 <section id="news"><h2>News</h2>
 <ul class="news">{news_html}</ul><p class="more"><a href="news.html">Search all news</a></p></section></div>"""
     page = shell(name, "./", headline, front, extra="""<form class="jump" action="cves.html"><label for="jump">Search CVEs</label>
-<div><input type="search" id="jump" name="q" placeholder="Product, vendor or CVE" required><button>Search</button></div></form>""")
+<div><input type="search" id="jump" name="q" placeholder="Product, vendor or CVE" required><button>Search</button></div></form>""", quick=quick)
     full = shell(f"Search CVEs, {name}", "cves.html", "Search CVEs", f"<section>{full_html}</section>", "cves.js")
     news = shell(f"Cyber news, {name}", "news.html", "Cyber news",
                  news_page, "news.js")
@@ -659,6 +785,10 @@ def build(cfg, cache, out, now, get=http_get):
     for label, group in (("recently exploited", [w for w in rows if w.get("a", "") >= (now - timedelta(days=cfg["site"]["kev_days"])).date().isoformat()]),
                          ("all exploited", [w for w in rows if "a" in w]), ("everything else", [w for w in rows if "a" not in w])):
         print(f"fix links, {label}: {sum('f' in w for w in group)} of {len(group)}")
+    for g in data["updates"]:
+        print(f"big update: {len(g)} CVEs, {g[0].get('by')}, {g[0]['fix'][0]}")
+    for n in data["notices"]:
+        print(f"notice: {n['vendor']}, due {n['due']}, {len(n['done'])} released, {n['t']}")
     hosts = Counter(urllib.parse.urlsplit(w["f"][0]).hostname for w in rows if "f" in w)
     print("recently exploited, no link: " + ", ".join(w["i"] for w in rows if "f" not in w
           and w.get("a", "") >= (now - timedelta(days=cfg["site"]["kev_days"])).date().isoformat()))

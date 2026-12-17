@@ -42,10 +42,24 @@ def feed(host, name):
 <item><title>Script</title><link>javascript:alert(1)</link><pubDate>{t}</pubDate></item></channel></rss>""".encode()
 
 
+def php(done=False):
+    entry = lambda n, title, cat, when, text: (f'<entry><title>{title}</title><id>https://www.php.net/archive/2026.php#{n}</id>'
+        f'<published>{when}</published><link href="https://www.php.net/index.php#{n}"/><category term="{cat}"/>'
+        f'<content type="xhtml"><div xmlns="http://www.w3.org/1999/xhtml"><p>{text}</p></div></content></entry>')
+    rel = entry("r", "PHP 8.5.99 Released!", "releases", "2026-12-17T14:05:00+00:00", "This is a security release.") if done else ""
+    old = "Security releases scheduled for Thursday, 19 November 2026, between 14:00 and 14:30 UTC."
+    new = "Security releases <b>scheduled for Thursday, 17 December 2026, between 14:00 and 14:30 UTC.</b> The highest severity is <b>CRITICAL</b>."
+    return ('<feed xmlns="http://www.w3.org/2005/Atom">' + rel
+            + entry("a", "Upcoming Critical PHP Security Release", "security", "2026-12-16T10:30:14+00:00", new)
+            + entry("c", "Upcoming conference", "conferences", "2026-12-16T09:00:00+00:00", "17 December 2026")
+            + entry("p", "PHP 8.5.98 Released!", "releases", "2026-11-19T14:00:00+00:00", "This is a security release.")
+            + entry("o", "Upcoming Critical PHP Security Release", "security", "2026-11-18T17:00:00+00:00", old) + "</feed>").encode()
+
+
 calls = []
 
 
-def fake_get(fail=(), ransom="Unknown", published=None):
+def fake_get(fail=(), ransom="Unknown", published=None, done=False, big=0):
     def get(url, headers=None):
         if any(f in url for f in fail):
             raise OSError("down")
@@ -61,7 +75,16 @@ def fake_get(fail=(), ransom="Unknown", published=None):
             kinds = ["Sample web portal flaw lets a remote attacker sign in as any user.", "Sample driver flaw lets a local user gain system rights.",
                      "Sample plugin flaw exposes stored settings to signed-in users."]
             rows = [(20000 + i, [9.8, 8.1, 5.4, None, 3.1, 7.2][i % 6], "Primary", kinds[i % 3]) for i in range(60)]
-            return json.dumps(nvd_doc(rows)).encode()
+            doc = nvd_doc(rows)
+            for i in range(big):
+                doc["vulnerabilities"].append({"cve": {"id": f"CVE-2099-{50000 + i}", "published": "2026-12-16T15:00:00.000", "sourceIdentifier": "x@google.com",
+                    "affected": [{"source": "x@google.com", "affectedData": [{"vendor": "Google", "product": "Chrome"}]}],
+                    "descriptions": [{"lang": "en", "value": f"Sample browser flaw. (Chromium security severity: {'Critical' if i < 3 else 'High'})"}],
+                    "metrics": {"cvssMetricV31": [{"type": "Primary", "cvssData": {"baseScore": 9.6 if i < 5 else 8.8}}]},
+                    "references": [{"url": "https://chromereleases.googleblog.com/2099/x.html", "source": "x@google.com"}]}})
+            return json.dumps(doc).encode()
+        if url == CFG["notices"][0]["url"]:
+            return php(done)
         if "news/index.json" in url or "/news/20" in url:
             if published is None:
                 raise urllib.error.HTTPError(url, 404, "none", {}, None)
@@ -130,6 +153,38 @@ class Tests(unittest.TestCase):
             for link in ("./", "cves.html", "news.html", "exploited.xml"):
                 self.assertIn(f'<a href="{link}"', (self.out / f).read_text("utf-8").split("</nav>")[0])
         b.ET.fromstring((self.out / "exploited.xml").read_bytes())
+
+    def test_announced_fix_then_release(self):
+        page, _ = self.run_build()
+        self.assertEqual(page.count(">Soon<"), 1)          # not the conference, not November's notice
+        self.assertIn("Due Thu 17 Dec, 14:00 to 14:30 UTC", page); self.assertIn("Fixes coming soon", page)
+        self.assertIn('href="https://www.php.net/archive/2026.php#a"', page)
+        page, _ = self.run_build(now=NOW + timedelta(hours=23))
+        self.assertIn("That time has passed", page)
+        page, _ = self.run_build(now=NOW + timedelta(hours=23), done=True)
+        self.assertIn("Fixes just released", page); self.assertIn(">PHP 8.5.99</a>", page); self.assertNotIn("PHP 8.5.98", page)
+        page, _ = self.run_build(now=NOW + timedelta(days=9), done=True)
+        self.assertNotIn('id="soon"', page); self.assertNotIn('href="#soon"', page)
+
+    def test_big_update_is_one_entry_for_a_week(self):
+        page, _ = self.run_build(big=30)
+        self.assertIn("<h3>Google Chrome</h3>", page)
+        self.assertIn("3 rated critical by Google. 5 scored critical", page)
+        self.assertNotIn("CVE-2099-50000", page)           # grouped, so not listed one by one as well
+        page, _ = self.run_build(now=NOW + timedelta(days=6))
+        self.assertIn("See all 30 CVEs", page)
+        self.assertIn("CVE-2099-50029", (self.out / "cves.json").read_text())
+        page, _ = self.run_build(now=NOW + timedelta(days=8))
+        self.assertNotIn('id="big"', page)
+        self.assertNotIn("Big updates", self.run_build()[0])
+
+    def test_quick_links_point_at_real_sections(self):
+        page, _ = self.run_build(big=30)
+        import re
+        links = re.findall(r'<a href="#(\w+)"', page.split('class="quick"')[1].split("</nav>")[0])
+        self.assertEqual(links, ["new", "exploited", "soon", "big", "news"])
+        for i in links:
+            self.assertIn(f'<section id="{i}"', page)
 
     def test_untrusted_text_and_links(self):
         page, _ = self.run_build()

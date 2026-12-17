@@ -1,7 +1,7 @@
 // Searches the CVE list in the browser. Nothing typed here leaves the device.
 const $ = (s) => document.querySelector(s);
 const PAGE = 50;
-let rows = [], limit = PAGE;
+let rows = [], limit = PAGE, from = "";      // from: show only CVEs on this vendor page
 
 const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -47,7 +47,7 @@ function draw1(w, full) {
 function draw() {
   const q = $("#q").value.trim(), tests = q.toLowerCase().split(/\s+/).filter(Boolean).map(matcher);
   const sev = $("#sev").value.split(" ").filter(Boolean), set = $("#set").value;
-  let found = rows.filter((w) => tests.every((t) => t.test(w.text)));
+  let found = rows.filter((w) => (!from || (w.f && w.f[0] === from)) && tests.every((t) => t.test(w.text)));
   if (q) found = [...found.filter((w) => w.a), ...found.filter((w) => !w.a)];   // exploited first
   const hits = found.filter((w) => (!sev.length || sev.includes(severity(w.c))) && (!set || (set === "ransomware" ? w.r : w.a)));
   $("#cves").replaceChildren(...hits.slice(0, limit).map((w) => draw1(w, Boolean(q))));
@@ -56,6 +56,12 @@ function draw() {
   $("#shown").textContent = `${hits.length.toLocaleString("en-GB")} ${hits.length === 1 ? "CVE" : "CVEs"}${ex ? `, ${ex.toLocaleString("en-GB")} confirmed as exploited` : ""}`;
   const note = $("#none"), hidden = found.length - hits.length;
   note.replaceChildren();
+  if (from) {
+    const b = el("button", "Show all CVEs");
+    b.type = "button";
+    b.addEventListener("click", () => { from = ""; change(); });
+    note.append(el("p", `Only showing CVEs that link to one page on ${new URL(from).hostname.replace(/^www\./, "")}.`), b);
+  }
   if (!hits.length) note.append(el("p", `No CVEs match${q ? ` ${q}` : ""} here. Older ones that are not critical or exploited are only on the NVD.`));
   if (q && hidden) {
     const b = el("button", `Show ${hidden.toLocaleString("en-GB")} more hidden by your filters`);
@@ -66,20 +72,25 @@ function draw() {
   note.hidden = !note.childNodes.length;
 }
 
+function change() {
+  limit = PAGE;
+  const q = $("#q").value.trim(), p = new URLSearchParams();
+  if (from) p.set("from", from);
+  if (q) p.set("q", q);
+  history.replaceState(null, "", String(p) ? `?${p}` : location.pathname);
+  draw();
+}
+
 async function start() {
   const r = await fetch("cves.json");
   if (!r.ok) return;                       // the server-rendered list stays as it is
   rows = await r.json();
   for (const w of rows) w.text = [w.i, w.t, w.n, w.x].filter(Boolean).join(" ").toLowerCase();
   $("#q").value = new URLSearchParams(location.search).get("q") || "";
+  const page = new URLSearchParams(location.search).get("from");
+  if (rows.some((w) => w.f && w.f[0] === page)) from = page;
   $(".filter").hidden = false;
   $(".filter").addEventListener("submit", (e) => e.preventDefault());
-  const change = () => {
-    limit = PAGE;
-    const q = $("#q").value.trim();
-    history.replaceState(null, "", q ? `?q=${encodeURIComponent(q)}` : location.pathname);
-    draw();
-  };
   for (const id of ["#q", "#sev", "#set"]) $(id).addEventListener("input", change);
   $("#more").addEventListener("click", () => { limit += PAGE; draw(); });
   draw();
