@@ -22,6 +22,7 @@ import xml.etree.ElementTree as ET
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
+from fnmatch import fnmatchcase
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -31,6 +32,10 @@ CYBER_RE = re.compile(r"cyber|ransomware|malware|phishing|\bhack(s|ed|er|ers|ing
                       r"|data (breach|leak|theft)", re.I)
 CVE_RE = re.compile(r"CVE-\d{4}-\d{4,}")
 esc = lambda s: html.escape(str(s if s is not None else ""), quote=True)
+
+
+def load_config():
+    return {k: v for f in ("sources.toml", "connections.toml") for k, v in tomllib.loads((ROOT / f).read_text("utf-8")).items()}
 
 
 # ---------- fetching ----------
@@ -168,6 +173,37 @@ def fix_link(c):
     return best[1] if best else None
 
 
+def slug(vendor, product):
+    """'Argo Project', 'Argo CD' -> argo-project/argo-cd, so every source's spelling compares alike"""
+    return "/".join(re.sub(r"[\s_/\\-]+", "-", (t or "").strip().lower()) for t in (vendor, product))
+
+
+def affected_products(c):
+    """Every product the record itself says is affected, from the filer and from NVD's own analysis."""
+    out = set()
+    for a in c.get("affected") or []:
+        for d in a.get("affectedData") or []:
+            states = {v.get("status") for v in d.get("versions") or []} | {d.get("defaultStatus")}
+            if "affected" in states or states == {None}:     # some vendors also list products that are fine
+                out.add(slug(d.get("vendor"), d.get("product")))
+    for conf in c.get("configurations") or []:
+        for node in conf.get("nodes") or []:
+            for m in node.get("cpeMatch") or []:
+                p = re.split(r"(?<!\\):", m.get("criteria", ""))
+                if m.get("vulnerable") and len(p) > 4:
+                    out.add(slug(p[3].replace("\\", ""), p[4].replace("\\", "")))
+    return sorted(out)[:40]
+
+
+def connections(cfg, products):
+    """[hub, role, name, why, source] for each platform these products connect to. First match per hub."""
+    found = {}
+    for link in cfg["link"]:
+        if link["hub"] not in found and any(fnmatchcase(p, m) for m in link["match"] for p in products):
+            found[link["hub"]] = [link["hub"], link["role"], link["name"], link["why"], link["source"]]
+    return list(found.values())
+
+
 def parse_nvd(raw):
     doc = json.loads(raw)
     out = []
@@ -181,7 +217,7 @@ def parse_nvd(raw):
         made = next((d for a in c.get("affected") or [] if a.get("source") == c.get("sourceIdentifier")
                      for d in a.get("affectedData") or []), {})
         out.append({"id": c["id"], "by": [known(made.get("vendor")), known(made.get("product"))], "published": c["published"], "score": score, "cvss": ver,
-                    "desc": " ".join(desc.split()), "fix": fix_link(c)})
+                    "desc": " ".join(desc.split()), "fix": fix_link(c), "on": affected_products(c)})
     return out, doc["totalResults"]
 
 
@@ -410,18 +446,19 @@ def update_archive(cfg, store, new, get):
 
 
 def load_criticals(cfg, store, new, get):
-    """Critical CVEs from the last month. NVD's own severity filter misses vendor-supplied scores,
+    """Critical CVEs from the last month, and any for products on the connections list. NVD's own severity filter misses vendor-supplied scores,
     so read the whole month once a day, filter here, and add each run's new ones in between."""
     now, iso = store.now, lambda d: d.strftime("%Y-%m-%dT%H:%M:%S.000")
     start = iso(now - timedelta(days=cfg["site"]["critical_days"]))
-    old, full = store.read("criticals"), store.read("month_read_2")
+    old, full = store.read("criticals"), store.read("month_read_3")
     if old and full and full["at"] > (now - timedelta(hours=22)).isoformat():
         rows = old["data"] + new
     else:
         rows = fetch_nvd(cfg["nvd"]["url"], {"pubStartDate": start, "pubEndDate": iso(now)}, get) + new
-        store.write("month_read_2", True)
+        store.write("month_read_3", True)
     latest = {c["id"]: c for c in rows}
-    return [c for c in latest.values() if severity(c["score"]) == "critical" and c["published"] >= start]
+    return [c for c in latest.values() if c["published"] >= start
+            and (severity(c["score"]) == "critical" or connections(cfg, c.get("on", [])))]
 
 
 def track_updates(cfg, store, cves):
@@ -501,7 +538,14 @@ def fix_html(fix):
             f'<a href="{esc(fix[0])}">{esc(host)}</a></p>')
 
 
-def render_kev(v, scores):
+def link_html(cfg, found):
+    roles = {h["name"]: h for h in cfg["hub"]}
+    return "".join(f'<p class="conn"><strong>{esc(roles[hub][role])}</strong> {esc(name)}: {esc(why)} '
+                   f'<a href="{esc(source)}">Source<span class="sr"> for how {esc(name)} connects to {esc(hub)}</span></a></p>'
+                   for hub, role, name, why, source in found)
+
+
+def render_kev(v, scores, cfg):
     s = scores.get(v["id"], {})
     tag = '<strong class="ransom">Used in ransomware</strong>' if v["ransomware"] else ""
     return f"""<li class="vuln">
@@ -509,7 +553,7 @@ def render_kev(v, scores):
 <div><h3>{esc(v["title"] or v["vendor"] + " " + v["product"])}</h3>
 <p class="meta">{nvd_link(v["id"])} <span>Added {day(v["added"])}</span> {tag}</p>
 <p>{esc(v["desc"])}</p>
-{fix_html(s.get("fix"))}
+{fix_html(s.get("fix"))}{link_html(cfg, connections(cfg, [slug(v["vendor"], v["product"]), *s.get("on", [])]))}
 <details><summary>What CISA says to do</summary><p>{esc(v["action"])}</p>
 <p>US federal agencies have until {day(v["due"]) if v["due"] else "an unstated date"}. That deadline is not binding in the UK, but it shows how urgent CISA thinks this is.</p></details></div></li>"""
 
@@ -568,6 +612,9 @@ def cve_rows(data, cfg, now):
         row = {"i": cid, "x": desc[:800], "c": c.get("score"), "v": c.get("cvss"), "p": (c.get("published") or "")[:19]}
         if c.get("fix"):
             row["f"] = c["fix"]
+        near = connections(cfg, ([slug(v["vendor"], v["product"])] if v else []) + c.get("on", []))
+        if near:
+            row["k"] = near
         if v:
             row |= {"t": v["title"], "n": f'{v["vendor"]} {v["product"]}', "a": v["added"], "r": v["ransomware"]}
         rows.append(row)
@@ -582,14 +629,14 @@ def cve_rows(data, cfg, now):
     return sorted(rows, key=rank, reverse=True)
 
 
-def render_cve(w):
+def render_cve(w, cfg):
     d = w["x"] if len(w["x"]) <= 260 else w["x"][:260].rsplit(" ", 1)[0] + "…"
     head = f'<h3>{esc(w["t"])}</h3>' if w.get("t") else f'<h3>{nvd_link(w["i"])}</h3>'
     meta = (nvd_link(w["i"]) + " " if w.get("t") else "") + (f'<span>Published {day(w["p"])} {w["p"][:4]}</span>' if w["p"] else "")
     if "a" in w:
         meta += f' <strong class="ransom">{"Used in ransomware" if w["r"] else "Being exploited"}</strong>'
     return (f'<li class="vuln">{score_box(w["c"], w["v"])}<div>{head}<p class="meta">{meta}</p>'
-            f'<p>{esc(d)}</p>{fix_html(w.get("f"))}</div></li>')
+            f'<p>{esc(d)}</p>{fix_html(w.get("f"))}{link_html(cfg, w.get("k", []))}</div></li>')
 
 
 def render(cfg, data, status, now):
@@ -616,7 +663,7 @@ def render(cfg, data, status, now):
         n = sum(v["added"] >= week for v in kev)
         headline = (f"{plural(n, 'vulnerability', 'vulnerabilities')} confirmed as exploited in the last 7 days"
                     if n else "No new vulnerabilities confirmed as exploited in the last 7 days")
-        kev_html = ('<ul class="list">' + "\n".join(render_kev(v, scores) for v in recent) + "</ul>" if recent
+        kev_html = ('<ul class="list">' + "\n".join(render_kev(v, scores, cfg) for v in recent) + "</ul>" if recent
                     else f'<p class="empty">CISA has added nothing in the last {site["kev_days"]} days.</p>')
 
     flips_html = ""
@@ -631,15 +678,20 @@ def render(cfg, data, status, now):
     rows = cve_rows(data, cfg, now)
     missing = ('<p class="warn">The NVD could not be reached, so new CVEs are missing. '
                'Check <a href="https://nvd.nist.gov/vuln/search">the NVD directly</a>.</p>') if cves is None else ""
+    hub_opts = "".join(f'<optgroup label="{esc(h["name"])}"><option value="{esc(h["name"])}">{esc(h["name"])} and everything around it</option>'
+                       + "".join(f'<option value="{esc(h["name"])}/{r}">{esc(t)}</option>' for r, t in h.items() if r != "name") + "</optgroup>"
+                       for h in cfg["hub"])
     full_html = f"""{missing}<form class="filter" hidden><label>Search <input type="search" id="q" placeholder="Product, vendor or CVE"></label>
 <label>Show <select id="set"><option value="">All CVEs</option><option value="exploited">Exploited only</option><option value="ransomware">Used in ransomware</option></select></label>
 <label>Rating <select id="sev"><option value="">All ratings</option><option value="critical">Critical</option><option value="critical high">Critical and high</option><option value="unscored">Not scored yet</option></select></label>
+<label>Connected to <select id="hub"><option value="">Anything</option>{hub_opts}</select></label>
 <output id="shown" aria-live="polite"></output></form>
 <div id="none" class="note" hidden></div>
-<ul class="list" id="cves">{"".join(render_cve(w) for w in rows[:50])}</ul>
+<ul class="list" id="cves">{"".join(render_cve(w, cfg) for w in rows[:50])}</ul>
 <button type="button" id="more" hidden>Show more</button>
-<p class="lede">This page covers all {len(by_id):,} CVEs on CISA's exploited list, every CVE published in the last {site["cve_days"]} days, critical ones from the last {site["critical_days"]} days, and big updates from the last {site["update_days"]}. For anything else, <a href="https://nvd.nist.gov/vuln/search">search the NVD</a>.</p>
-<p class="lede">Fix links go to the vendor's own page about that CVE. Read it to find the update for your version. This site does not test fixes or know what you have installed.</p>"""
+<p class="lede">This page covers all {len(by_id):,} CVEs on CISA's exploited list, every CVE published in the last {site["cve_days"]} days, critical ones and those connected to {" or ".join(h["name"] for h in cfg["hub"])} from the last {site["critical_days"]} days, and big updates from the last {site["update_days"]}. For anything else, <a href="https://nvd.nist.gov/vuln/search">search the NVD</a>.</p>
+<p class="lede">Fix links go to the vendor's own page about that CVE. Read it to find the update for your version. This site does not test fixes or know what you have installed.</p>
+<p class="lede">"Connected to" shows how two products relate, such as one that deploys to the other. It does not mean this flaw reaches both. We list the connections by hand from official pages, so some will be missing.</p>"""
     top, grouped = [], {c["id"] for g in data["updates"] for c in g}
     if cves is None:
         cve_html = missing
@@ -653,7 +705,7 @@ def render(cfg, data, status, now):
                 + (f", showing the top {len(shown)}" if len(shown) < len(top) else "") + "." + (" Those in big updates are listed above instead." if grouped else "")
                 if top else "No critical or exploited CVEs published in the last 24 hours.")
         cve_html = f"""<p class="lede">{lead}</p>
-<ul class="list">{"".join(render_cve(w) for w in shown)}</ul>
+<ul class="list">{"".join(render_cve(w, cfg) for w in shown)}</ul>
 <p class="more"><a href="cves.html">Search {len(rows):,} CVEs</a></p>
 <p class="lede">{unscored}</p>"""
 
@@ -869,6 +921,11 @@ def build(cfg, cache, out, now, get=http_get, topic=None, post=http_post):
     for label, group in (("recently exploited", [w for w in rows if w.get("a", "") >= (now - timedelta(days=cfg["site"]["kev_days"])).date().isoformat()]),
                          ("all exploited", [w for w in rows if "a" in w]), ("everything else", [w for w in rows if "a" not in w])):
         print(f"fix links, {label}: {sum('f' in w for w in group)} of {len(group)}")
+    for h in cfg["hub"]:
+        near = [w for w in rows if any(k[0] == h["name"] for k in w.get("k", []))]
+        print(f'connected to {h["name"]}: {len(near)}, ' + ", ".join(f"{n} {c}" for n, c in Counter(k[2] for w in near for k in w["k"]).most_common()))
+        print(f'mention {h["name"]} but have no connection: ' + ", ".join(sorted({p for c in (data["cves"] or []) + data["criticals"] + data["scores"]
+              if h["name"].lower() in c["desc"].lower() and not connections(cfg, c.get("on", [])) for p in c.get("on", [])})[:60]))
     for g in data["updates"]:
         print(f"big update: {len(g)} CVEs, {g[0].get('by')}, {g[0]['fix'][0]}")
     for n in data["notices"]:
@@ -891,6 +948,6 @@ def build(cfg, cache, out, now, get=http_get, topic=None, post=http_post):
 
 
 if __name__ == "__main__":
-    config = tomllib.loads((ROOT / "sources.toml").read_text("utf-8"))
+    config = load_config()
     build(config, ROOT / "cache", ROOT / "public", datetime.now(UTC).replace(microsecond=0),
           topic=os.environ.get("NTFY_TOPIC", "").strip())

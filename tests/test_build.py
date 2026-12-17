@@ -7,7 +7,7 @@ sys.path.insert(0, str(ROOT))
 import build as b
 
 NOW = datetime(2026, 12, 16, 16, 0, tzinfo=timezone.utc)
-CFG = tomllib.loads((ROOT / "sources.toml").read_text("utf-8"))
+CFG = b.load_config()
 ago = lambda **k: NOW - timedelta(**k)
 
 
@@ -218,6 +218,35 @@ class Tests(unittest.TestCase):
             ("DSA-1-1 linux - security update", "DSA-2-1 linuxptp - security update", "DSA-3-1 ark - security update")]}}, NOW)
         self.assertEqual({k: len(v) for k, v in found.items()}, {"Microsoft": 1, "PHP": 1, "Kubernetes": 0, "Apple": 0, "Google": 1, "Linux": 3})
         self.assertIn(CFG["watch"][2]["feed"], [s["id"] for s in CFG["news"]])
+
+    def test_connections(self):
+        def near(*products):
+            return [(k[1], k[2]) for k in b.connections(CFG, list(products))]
+        self.assertEqual(near(b.slug("Argo Project", "Argo CD")), [("controls", "Argo")])          # CISA's spelling
+        self.assertEqual(near("argoproj/argo-cd"), [("controls", "Argo")])
+        self.assertEqual(near("kubernetes/ingress-nginx"), [("traffic", "ingress-nginx")])          # narrow entry wins
+        self.assertEqual(near("kubernetes/kubernetes"), [("direct", "Kubernetes")])
+        self.assertEqual(near("evil-argoproj/argo-cd", "microsoft/windows", "linux/linux-kernel"), [])
+        rec = {"affected": [{"source": "x", "affectedData": [{"vendor": "Red Hat", "product": "Fine", "defaultStatus": "unaffected"},
+                                                             {"vendor": "Red Hat", "product": "Hit", "defaultStatus": "affected"}]}],
+               "configurations": [{"nodes": [{"cpeMatch": [{"vulnerable": True, "criteria": "cpe:2.3:a:argoproj:argo_cd:*:*:*:*:*:*:*:*"},
+                                                           {"vulnerable": False, "criteria": "cpe:2.3:o:linux:linux_kernel:-:*:*:*:*:*:*:*"}]}]}]}
+        self.assertEqual(b.affected_products(rec), ["argoproj/argo-cd", "red-hat/hit"])
+        hubs = {h["name"]: h for h in CFG["hub"]}
+        for k in CFG["link"]:
+            self.assertIn(k["role"], hubs[k["hub"]]); self.assertTrue(k["source"].startswith("https://")); self.assertTrue(k["why"].endswith("."))
+            self.assertTrue(all(m == m.lower() and m.count("/") == 1 and " " not in m and "_" not in m for m in k["match"]), k["match"])
+
+    def test_connection_shown_without_claiming_impact(self):
+        cfg = copy.deepcopy(CFG)
+        cfg["link"].insert(0, {"hub": "Kubernetes", "role": "controls", "name": "Sample", "match": ["examplecorp/product"], "why": "Sample <b>.", "source": "https://kubernetes.io/x"})
+        b.build(cfg, self.cache, self.out, NOW, fake_get())
+        for f in ("index.html", "cves.html"):
+            page = (self.out / f).read_text()
+            self.assertIn("<strong>Controls Kubernetes</strong> Sample: Sample &lt;b&gt;.", page)
+        self.assertIn("does not mean this flaw reaches both", page)
+        row = json.loads((self.out / "cves.json").read_text())[0]
+        self.assertEqual(row["k"][0][:3], ["Kubernetes", "controls", "Sample"])
 
     def test_untrusted_text_and_links(self):
         page, _ = self.run_build()

@@ -1,0 +1,390 @@
+# How products connect to a platform people run. One step only: nothing here is worked out from a CVE's text,
+# and a connection never means a flaw reaches the platform.
+# match:  vendor/product as CVE records and CISA write them, lower case, spaces and _ as -, * for anything.
+#         The first entry that matches wins, so put narrow ones first.
+# source: an official page that backs up "why". No page, no entry.
+
+[[hub]]
+name = "Kubernetes"
+direct = "Kubernetes itself"
+part = "Part of Kubernetes"
+controls = "Controls Kubernetes"
+traffic = "Carries Kubernetes traffic"
+feeds = "Feeds Kubernetes"
+beside = "Used alongside Kubernetes"
+
+[[link]]
+hub = "Kubernetes"
+role = "traffic"
+name = "ingress-nginx"
+match = ["kubernetes/ingress-nginx*", "kubernetes/nginx-ingress*"]
+why = "Routes outside traffic into a cluster."
+source = "https://kubernetes.io/docs/concepts/services-networking/ingress-controllers/"
+
+[[link]]
+hub = "Kubernetes"
+role = "controls"
+name = "Kubernetes Dashboard"
+match = ["kubernetes/dashboard", "kubernetes/kubernetes-dashboard"]
+why = "A web interface for managing a cluster."
+source = "https://kubernetes.io/docs/concepts/cluster-administration/addons/"
+
+[[link]]
+hub = "Kubernetes"
+role = "controls"
+name = "Headlamp"
+match = ["kubernetes-sigs/headlamp", "headlamp/*"]
+why = "A web interface for managing a cluster."
+source = "https://kubernetes.io/docs/concepts/cluster-administration/addons/"
+
+[[link]]
+hub = "Kubernetes"
+role = "direct"
+name = "Azure Kubernetes Service"
+match = ["microsoft/azure-kubernetes-service*"]
+why = "Microsoft's managed Kubernetes."
+source = "https://learn.microsoft.com/en-us/azure/aks/what-is-aks"
+
+[[link]]
+hub = "Kubernetes"
+role = "direct"
+name = "Kubernetes"
+match = ["kubernetes/*", "kubernetes-sigs/*", "kubernetes-client/*"]
+why = "Kubernetes itself, or one of the project's own tools."
+source = "https://kubernetes.io/docs/reference/issues-security/official-cve-feed/"
+
+[[link]]
+hub = "Kubernetes"
+role = "part"
+name = "etcd"
+match = ["etcd-io/etcd*", "etcd/etcd"]
+why = "Stores all of a cluster's data."
+source = "https://kubernetes.io/docs/concepts/architecture/"
+
+[[link]]
+hub = "Kubernetes"
+role = "part"
+name = "containerd"
+match = ["containerd/*", "linuxfoundation/containerd"]
+why = "Runs the containers on each node."
+source = "https://kubernetes.io/docs/setup/production-environment/container-runtimes/"
+
+[[link]]
+hub = "Kubernetes"
+role = "part"
+name = "CRI-O"
+match = ["cri-o/cri-o", "kubernetes/cri-o"]
+why = "Runs the containers on each node."
+source = "https://kubernetes.io/docs/setup/production-environment/container-runtimes/"
+
+[[link]]
+hub = "Kubernetes"
+role = "part"
+name = "runc"
+match = ["opencontainers/runc", "linuxfoundation/runc"]
+why = "The tool containerd uses to start Linux containers."
+source = "https://github.com/containerd/containerd"
+
+[[link]]
+hub = "Kubernetes"
+role = "part"
+name = "CoreDNS"
+match = ["coredns/coredns", "coredns.io/coredns"]
+why = "Looks up names for services inside a cluster."
+source = "https://kubernetes.io/docs/tasks/administer-cluster/coredns/"
+
+[[link]]
+hub = "Kubernetes"
+role = "controls"
+name = "Argo"
+match = ["argoproj/*", "argo-project/argo-cd"]
+why = "Deploys to clusters. Argo CD has admin rights over its cluster by default."
+source = "https://argo-cd.readthedocs.io/en/stable/operator-manual/security/"
+
+[[link]]
+hub = "Kubernetes"
+role = "controls"
+name = "Flux"
+match = ["fluxcd/*"]
+why = "Deploys to clusters. Some of its parts have admin rights."
+source = "https://fluxcd.io/flux/security/"
+
+[[link]]
+hub = "Kubernetes"
+role = "controls"
+name = "Helm"
+match = ["helm/helm"]
+why = "Installs and updates software in a cluster."
+source = "https://kubernetes.io/docs/concepts/workloads/management/"
+
+[[link]]
+hub = "Kubernetes"
+role = "controls"
+name = "Rancher"
+match = ["rancher/*", "suse/rancher*"]
+why = "Manages Kubernetes clusters."
+source = "https://github.com/rancher/rancher"
+
+[[link]]
+hub = "Kubernetes"
+role = "controls"
+name = "Karmada"
+match = ["karmada-io/*"]
+why = "Manages apps across several clusters."
+source = "https://github.com/karmada-io/karmada"
+
+[[link]]
+hub = "Kubernetes"
+role = "controls"
+name = "Kyverno"
+match = ["kyverno/*"]
+why = "Decides what is allowed to run in a cluster."
+source = "https://kubernetes.io/docs/concepts/policy/"
+
+[[link]]
+hub = "Kubernetes"
+role = "controls"
+name = "OPA Gatekeeper"
+match = ["open-policy-agent/gatekeeper", "openpolicyagent/gatekeeper"]
+why = "Decides what is allowed to run in a cluster."
+source = "https://kubernetes.io/docs/concepts/policy/"
+
+[[link]]
+hub = "Kubernetes"
+role = "controls"
+name = "cert-manager"
+match = ["cert-manager/*"]
+why = "Issues and renews a cluster's certificates."
+source = "https://github.com/cert-manager/cert-manager"
+
+[[link]]
+hub = "Kubernetes"
+role = "controls"
+name = "External Secrets"
+match = ["external-secrets/*"]
+why = "Copies passwords and keys into a cluster."
+source = "https://github.com/external-secrets/external-secrets"
+
+[[link]]
+hub = "Kubernetes"
+role = "controls"
+name = "Velero"
+match = ["velero-io/*", "vmware-tanzu/velero"]
+why = "Backs up and restores clusters."
+source = "https://github.com/velero-io/velero"
+
+[[link]]
+hub = "Kubernetes"
+role = "traffic"
+name = "Cilium"
+match = ["cilium/*"]
+why = "Provides networking and security between containers."
+source = "https://kubernetes.io/docs/concepts/cluster-administration/addons/"
+
+[[link]]
+hub = "Kubernetes"
+role = "traffic"
+name = "Calico"
+match = ["projectcalico/*", "tigera/calico*"]
+why = "Provides networking and security between containers."
+source = "https://kubernetes.io/docs/concepts/cluster-administration/addons/"
+
+[[link]]
+hub = "Kubernetes"
+role = "traffic"
+name = "Flannel"
+match = ["flannel-io/*"]
+why = "Provides networking between containers."
+source = "https://kubernetes.io/docs/concepts/cluster-administration/addons/"
+
+[[link]]
+hub = "Kubernetes"
+role = "traffic"
+name = "Antrea"
+match = ["antrea-io/*"]
+why = "Provides networking between containers."
+source = "https://kubernetes.io/docs/concepts/cluster-administration/addons/"
+
+[[link]]
+hub = "Kubernetes"
+role = "traffic"
+name = "Envoy"
+match = ["envoyproxy/*"]
+why = "The proxy inside several Kubernetes ingress controllers."
+source = "https://kubernetes.io/docs/concepts/services-networking/ingress-controllers/"
+
+[[link]]
+hub = "Kubernetes"
+role = "traffic"
+name = "Istio"
+match = ["istio/*"]
+why = "Can route outside traffic into a cluster."
+source = "https://kubernetes.io/docs/concepts/services-networking/ingress-controllers/"
+
+[[link]]
+hub = "Kubernetes"
+role = "traffic"
+name = "Linkerd"
+match = ["linkerd/*"]
+why = "Carries traffic between services in a cluster."
+source = "https://github.com/linkerd/linkerd2"
+
+[[link]]
+hub = "Kubernetes"
+role = "traffic"
+name = "Contour"
+match = ["projectcontour/*"]
+why = "Routes outside traffic into a cluster."
+source = "https://kubernetes.io/docs/concepts/services-networking/ingress-controllers/"
+
+[[link]]
+hub = "Kubernetes"
+role = "traffic"
+name = "Emissary-Ingress"
+match = ["emissary-ingress/*"]
+why = "Routes outside traffic into a cluster."
+source = "https://kubernetes.io/docs/concepts/services-networking/ingress-controllers/"
+
+[[link]]
+hub = "Kubernetes"
+role = "traffic"
+name = "Traefik"
+match = ["traefik/*"]
+why = "Can route outside traffic into a cluster."
+source = "https://kubernetes.io/docs/concepts/services-networking/ingress-controllers/"
+
+[[link]]
+hub = "Kubernetes"
+role = "traffic"
+name = "NGINX Ingress Controller"
+match = ["f5/nginx-ingress-controller*", "nginx/kubernetes-ingress*"]
+why = "Routes outside traffic into a cluster."
+source = "https://kubernetes.io/docs/concepts/services-networking/ingress-controllers/"
+
+[[link]]
+hub = "Kubernetes"
+role = "traffic"
+name = "HAProxy Ingress"
+match = ["haproxytech/kubernetes-ingress*", "haproxy/haproxy-kubernetes-ingress*"]
+why = "Routes outside traffic into a cluster."
+source = "https://kubernetes.io/docs/concepts/services-networking/ingress-controllers/"
+
+[[link]]
+hub = "Kubernetes"
+role = "traffic"
+name = "Kong Ingress Controller"
+match = ["kong/*ingress-controller*"]
+why = "Routes outside traffic into a cluster."
+source = "https://kubernetes.io/docs/concepts/services-networking/ingress-controllers/"
+
+[[link]]
+hub = "Kubernetes"
+role = "traffic"
+name = "Apache APISIX"
+match = ["apache/apisix*", "apache-software-foundation/apache-apisix*"]
+why = "Can route outside traffic into a cluster."
+source = "https://kubernetes.io/docs/concepts/services-networking/ingress-controllers/"
+
+[[link]]
+hub = "Kubernetes"
+role = "feeds"
+name = "Harbor"
+match = ["goharbor/*", "linuxfoundation/harbor"]
+why = "Stores the container images that clusters run."
+source = "https://github.com/goharbor/harbor"
+
+[[link]]
+hub = "Kubernetes"
+role = "feeds"
+name = "GitLab"
+match = ["gitlab/*"]
+why = "Can deploy to clusters."
+source = "https://docs.gitlab.com/user/clusters/agent/"
+
+[[link]]
+hub = "Kubernetes"
+role = "feeds"
+name = "Tekton"
+match = ["tektoncd/*", "linuxfoundation/tekton*"]
+why = "Builds and deploys software from inside a cluster."
+source = "https://github.com/tektoncd/pipeline"
+
+[[link]]
+hub = "Kubernetes"
+role = "feeds"
+name = "Jenkins"
+match = ["jenkins/jenkins*", "jenkins-project/jenkins", "jenkins/kubernetes", "jenkins-project/jenkins-kubernetes-plugin"]
+why = "Can run its build jobs in a cluster."
+source = "https://plugins.jenkins.io/kubernetes/"
+
+[[link]]
+hub = "Kubernetes"
+role = "feeds"
+name = "TeamCity"
+match = ["jetbrains/teamcity"]
+why = "Can run its build jobs in a cluster."
+source = "https://www.jetbrains.com/help/teamcity/setting-up-teamcity-for-kubernetes.html"
+
+[[link]]
+hub = "Kubernetes"
+role = "beside"
+name = "Prometheus"
+match = ["prometheus/*"]
+why = "Collects metrics from clusters."
+source = "https://kubernetes.io/docs/concepts/cluster-administration/observability/"
+
+[[link]]
+hub = "Kubernetes"
+role = "beside"
+name = "Grafana"
+match = ["grafana/grafana*", "grafana-labs/grafana*", "grafana/loki", "grafana/tempo", "grafana/mimir"]
+why = "Can run in a cluster, often to show its metrics."
+source = "https://grafana.com/docs/grafana/latest/setup-grafana/installation/kubernetes/"
+
+[[link]]
+hub = "Kubernetes"
+role = "beside"
+name = "Fluentd and Fluent Bit"
+match = ["fluent/*", "fluentd/*", "treasuredata/fluent-bit"]
+why = "Collects logs from clusters."
+source = "https://kubernetes.io/docs/concepts/cluster-administration/observability/"
+
+[[link]]
+hub = "Kubernetes"
+role = "beside"
+name = "OpenTelemetry Collector"
+match = ["open-telemetry/opentelemetry-collector*"]
+why = "Collects monitoring data from clusters."
+source = "https://kubernetes.io/docs/concepts/cluster-administration/observability/"
+
+[[link]]
+hub = "Kubernetes"
+role = "beside"
+name = "Keycloak"
+match = ["keycloak/*", "redhat/keycloak", "red-hat/red-hat-build-of-keycloak*"]
+why = "Handles sign-in, and can run in a cluster."
+source = "https://www.keycloak.org/operator/installation"
+
+[[link]]
+hub = "Kubernetes"
+role = "beside"
+name = "Longhorn"
+match = ["longhorn/*"]
+why = "Provides storage for clusters."
+source = "https://github.com/longhorn/longhorn"
+
+[[link]]
+hub = "Kubernetes"
+role = "beside"
+name = "Rook"
+match = ["rook/*"]
+why = "Provides storage for clusters."
+source = "https://github.com/rook/rook"
+
+[[link]]
+hub = "Kubernetes"
+role = "beside"
+name = "KubeVirt"
+match = ["kubevirt/*"]
+why = "Runs virtual machines in a cluster."
+source = "https://kubernetes.io/docs/concepts/cluster-administration/addons/"

@@ -22,6 +22,9 @@ function el(tag, text, cls) {
   return n;
 }
 
+// The labels live in the menu, so they are only written down once
+const roleText = (hub, role) => $(`#hub option[value="${hub}/${role}"]`).textContent;
+
 function draw1(w, full) {
   const sev = severity(w.c), li = el("li", "", "vuln"), box = el("p", "", `score ${sev}`), body = el("div"), meta = el("p", "", "meta");
   box.append(el("b", w.c == null ? "?" : w.c.toFixed(1)), el("span", w.c == null ? "Not scored" : sev[0].toUpperCase() + sev.slice(1)));
@@ -40,16 +43,24 @@ function draw1(w, full) {
     fix.append(["Official advisory: ", "Official fix page: ", "Official code fix: "][w.f[1]], link);
   } else fix.textContent = "No official fix page listed yet";
   body.append(fix);
+  for (const [hub, role, name, why, source] of w.k || []) {
+    const p = el("p", "", "conn"), a = el("a", "Source");
+    a.href = source;
+    a.append(el("span", ` for how ${name} connects to ${hub}`, "sr"));
+    p.append(el("strong", roleText(hub, role)), ` ${name}: ${why} `, a);
+    body.append(p);
+  }
   li.append(box, body);
   return li;
 }
 
 function draw() {
   const q = $("#q").value.trim(), tests = q.toLowerCase().split(/\s+/).filter(Boolean).map(matcher);
-  const sev = $("#sev").value.split(" ").filter(Boolean), set = $("#set").value;
+  const sev = $("#sev").value.split(" ").filter(Boolean), set = $("#set").value, [hub, role] = $("#hub").value.split("/");
   let found = rows.filter((w) => (!from || (w.f && w.f[0] === from)) && tests.every((t) => t.test(w.text)));
   if (q) found = [...found.filter((w) => w.a), ...found.filter((w) => !w.a)];   // exploited first
-  const hits = found.filter((w) => (!sev.length || sev.includes(severity(w.c))) && (!set || (set === "ransomware" ? w.r : w.a)));
+  const hits = found.filter((w) => (!sev.length || sev.includes(severity(w.c))) && (!set || (set === "ransomware" ? w.r : w.a))
+    && (!hub || (w.k || []).some((k) => k[0] === hub && (!role || k[1] === role))));
   $("#cves").replaceChildren(...hits.slice(0, limit).map((w) => draw1(w, Boolean(q))));
   $("#more").hidden = hits.length <= limit;
   const ex = hits.filter((w) => w.a).length;
@@ -62,11 +73,20 @@ function draw() {
     b.addEventListener("click", () => { from = ""; change(); });
     note.append(el("p", `Only showing CVEs that link to one page on ${new URL(from).hostname.replace(/^www\./, "")}.`), b);
   }
+  // Searching a platform's name finds the platform. Offer what surrounds it too.
+  const near = hub ? "" : [...document.querySelectorAll("#hub optgroup")].map((g) => g.label).find((n) => n.toLowerCase() === q.toLowerCase());
+  const around = near ? rows.filter((w) => (w.k || []).some((k) => k[0] === near)).length : 0;
+  if (around) {
+    const b = el("button", `Show ${around.toLocaleString("en-GB")} CVEs in ${near} and what's around it`);
+    b.type = "button";
+    b.addEventListener("click", () => { $("#q").value = ""; $("#hub").value = near; change(); });
+    note.append(el("p", `Tools that deploy to ${near}, or carry its traffic, may not mention it by name.`), b);
+  }
   if (!hits.length) note.append(el("p", `No CVEs match${q ? ` ${q}` : ""} here. Older ones that are not critical or exploited are only on the NVD.`));
   if (q && hidden) {
     const b = el("button", `Show ${hidden.toLocaleString("en-GB")} more hidden by your filters`);
     b.type = "button";
-    b.addEventListener("click", () => { $("#sev").value = ""; $("#set").value = ""; draw(); });
+    b.addEventListener("click", () => { $("#sev").value = ""; $("#set").value = ""; $("#hub").value = ""; change(); });
     note.append(b);
   }
   note.hidden = !note.childNodes.length;
@@ -77,6 +97,7 @@ function change() {
   const q = $("#q").value.trim(), p = new URLSearchParams();
   if (from) p.set("from", from);
   if (q) p.set("q", q);
+  if ($("#hub").value) p.set("near", $("#hub").value);
   history.replaceState(null, "", String(p) ? `?${p}` : location.pathname);
   draw();
 }
@@ -89,9 +110,11 @@ async function start() {
   $("#q").value = new URLSearchParams(location.search).get("q") || "";
   const page = new URLSearchParams(location.search).get("from");
   if (rows.some((w) => w.f && w.f[0] === page)) from = page;
+  const near = new URLSearchParams(location.search).get("near");
+  if ([...$("#hub").options].some((o) => o.value === near)) $("#hub").value = near;
   $(".filter").hidden = false;
   $(".filter").addEventListener("submit", (e) => e.preventDefault());
-  for (const id of ["#q", "#sev", "#set"]) $(id).addEventListener("input", change);
+  for (const id of ["#q", "#sev", "#set", "#hub"]) $(id).addEventListener("input", change);
   $("#more").addEventListener("click", () => { limit += PAGE; draw(); });
   draw();
 }
