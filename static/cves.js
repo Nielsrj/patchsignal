@@ -25,6 +25,12 @@ function el(tag, text, cls) {
 // The labels live in the menu, so they are only written down once
 const roleText = (hub, role) => $(`#hub option[value="${hub}/${role}"]`).textContent;
 
+// With no role picked, a platform means the platform and its close connections, not the loose ones
+function connected(w, hub, role) {
+  const loose = $(`#hub optgroup[label="${hub}"]`).dataset.loose.split(" ");
+  return (w.k || []).some((k) => k[0] === hub && (role ? k[1] === role : !loose.includes(k[1])));
+}
+
 function draw1(w, full) {
   const sev = severity(w.c), li = el("li", "", "vuln"), box = el("p", "", `score ${sev}`), body = el("div"), meta = el("p", "", "meta");
   box.append(el("b", w.c == null ? "?" : w.c.toFixed(1)), el("span", w.c == null ? "Not scored" : sev[0].toUpperCase() + sev.slice(1)));
@@ -60,7 +66,7 @@ function draw() {
   let found = rows.filter((w) => (!from || (w.f && w.f[0] === from)) && tests.every((t) => t.test(w.text)));
   if (q) found = [...found.filter((w) => w.a), ...found.filter((w) => !w.a)];   // exploited first
   const hits = found.filter((w) => (!sev.length || sev.includes(severity(w.c))) && (!set || (set === "ransomware" ? w.r : w.a))
-    && (!hub || (w.k || []).some((k) => k[0] === hub && (!role || k[1] === role))));
+    && (!hub || connected(w, hub, role)));
   $("#cves").replaceChildren(...hits.slice(0, limit).map((w) => draw1(w, Boolean(q))));
   $("#more").hidden = hits.length <= limit;
   const ex = hits.filter((w) => w.a).length;
@@ -75,9 +81,9 @@ function draw() {
   }
   // Searching a platform's name finds the platform. Offer what surrounds it too.
   const near = hub ? "" : [...document.querySelectorAll("#hub optgroup")].map((g) => g.label).find((n) => n.toLowerCase() === q.toLowerCase());
-  const around = near ? rows.filter((w) => (w.k || []).some((k) => k[0] === near)).length : 0;
+  const around = near ? rows.filter((w) => connected(w, near)).length : 0;
   if (around) {
-    const b = el("button", `Show ${around.toLocaleString("en-GB")} CVEs in ${near} and what's around it`);
+    const b = el("button", `Show ${around.toLocaleString("en-GB")} CVEs in ${near} and what is close to it`);
     b.type = "button";
     b.addEventListener("click", () => { $("#q").value = ""; $("#hub").value = near; change(); });
     note.append(el("p", `Tools that deploy to ${near}, or carry its traffic, may not mention it by name.`), b);

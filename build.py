@@ -678,8 +678,8 @@ def render(cfg, data, status, now):
     rows = cve_rows(data, cfg, now)
     missing = ('<p class="warn">The NVD could not be reached, so new CVEs are missing. '
                'Check <a href="https://nvd.nist.gov/vuln/search">the NVD directly</a>.</p>') if cves is None else ""
-    hub_opts = "".join(f'<optgroup label="{esc(h["name"])}"><option value="{esc(h["name"])}">{esc(h["name"])} and everything around it</option>'
-                       + "".join(f'<option value="{esc(h["name"])}/{r}">{esc(t)}</option>' for r, t in h.items() if r != "name") + "</optgroup>"
+    hub_opts = "".join(f'<optgroup label="{esc(h["name"])}" data-loose="{" ".join(h["loose"])}"><option value="{esc(h["name"])}">{esc(h["name"])} and what is close to it</option>'
+                       + "".join(f'<option value="{esc(h["name"])}/{r}">{esc(t)}</option>' for r, t in h.items() if r not in ("name", "loose")) + "</optgroup>"
                        for h in cfg["hub"])
     full_html = f"""{missing}<form class="filter" hidden><label>Search <input type="search" id="q" placeholder="Product, vendor or CVE"></label>
 <label>Show <select id="set"><option value="">All CVEs</option><option value="exploited">Exploited only</option><option value="ransomware">Used in ransomware</option></select></label>
@@ -923,7 +923,8 @@ def build(cfg, cache, out, now, get=http_get, topic=None, post=http_post):
         print(f"fix links, {label}: {sum('f' in w for w in group)} of {len(group)}")
     for h in cfg["hub"]:
         near = [w for w in rows if any(k[0] == h["name"] for k in w.get("k", []))]
-        print(f'connected to {h["name"]}: {len(near)}, ' + ", ".join(f"{n} {c}" for n, c in Counter(k[2] for w in near for k in w["k"]).most_common()))
+        close = sum(any(k[0] == h["name"] and k[1] not in h["loose"] for k in w["k"]) for w in near)
+        print(f'connected to {h["name"]}: {len(near)}, {close} of them closely, ' + ", ".join(f"{n} {c}" for n, c in Counter(k[2] for w in near for k in w["k"]).most_common()))
         print(f'mention {h["name"]} but have no connection: ' + ", ".join(sorted({p for c in (data["cves"] or []) + data["criticals"] + data["scores"]
               if h["name"].lower() in c["desc"].lower() and not connections(cfg, c.get("on", [])) for p in c.get("on", [])})[:60]))
     for g in data["updates"]:

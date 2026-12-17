@@ -233,6 +233,8 @@ class Tests(unittest.TestCase):
                                                            {"vulnerable": False, "criteria": "cpe:2.3:o:linux:linux_kernel:-:*:*:*:*:*:*:*"}]}]}]}
         self.assertEqual(b.affected_products(rec), ["argoproj/argo-cd", "red-hat/hit"])
         hubs = {h["name"]: h for h in CFG["hub"]}
+        for h in hubs.values():
+            self.assertTrue(set(h["loose"]) < set(h))
         for k in CFG["link"]:
             self.assertIn(k["role"], hubs[k["hub"]]); self.assertTrue(k["source"].startswith("https://")); self.assertTrue(k["why"].endswith("."))
             self.assertTrue(all(m == m.lower() and m.count("/") == 1 and " " not in m and "_" not in m for m in k["match"]), k["match"])

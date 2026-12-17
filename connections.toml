@@ -6,6 +6,7 @@
 
 [[hub]]
 name = "Kubernetes"
+loose = ["feeds", "beside"]               # left out of the main "close to it" view, or they swamp it
 direct = "Kubernetes itself"
 part = "Part of Kubernetes"
 controls = "Controls Kubernetes"
@@ -311,7 +312,7 @@ source = "https://github.com/tektoncd/pipeline"
 
 [[link]]
 hub = "Kubernetes"
-role = "feeds"
+role = "beside"
 name = "Jenkins"
 match = ["jenkins/jenkins*", "jenkins-project/jenkins", "jenkins/kubernetes", "jenkins-project/jenkins-kubernetes-plugin"]
 why = "Can run its build jobs in a cluster."
@@ -319,7 +320,7 @@ source = "https://plugins.jenkins.io/kubernetes/"
 
 [[link]]
 hub = "Kubernetes"
-role = "feeds"
+role = "beside"
 name = "TeamCity"
 match = ["jetbrains/teamcity"]
 why = "Can run its build jobs in a cluster."
