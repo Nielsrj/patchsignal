@@ -273,6 +273,11 @@ class Tests(unittest.TestCase):
         self.assertIn('<a href="https://github.com/advisories/GHSA-2222-3333-4444">GHSA-2222-3333-4444</a>', page)
         self.assertNotIn("nvd.nist.gov/vuln/detail/GHSA", page); self.assertNotIn("<b>package</b>", page)
 
+    def test_github_cve_named_only_in_title(self):
+        adv = lambda s: {"ghsa_id": "GHSA-2222-3333-4444", "severity": "high", "published_at": "2026-12-16T15:00:00Z", "summary": s}
+        got = b.parse_advisories(json.dumps([adv("Microsoft Security Advisory CVE-2026-135352 - QUIC"), adv("Incomplete fix for CVE-2026-135352")]))
+        self.assertEqual([a["cve"] for a in got], ["CVE-2026-135352", None])
+
     def test_github_splits_full_pages(self):
         seen = []
         def get(url, headers=None):

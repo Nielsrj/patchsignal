@@ -250,7 +250,10 @@ def parse_advisories(raw):
         score, ver = next(((s["score"], v) for k, v in (("cvss_v3", "3.1"), ("cvss_v4", "4.0"))
                            if (s := scores.get(k)) and s.get("score")), (None, ""))
         packages = [v["package"] for v in a.get("vulnerabilities") or [] if v.get("package")]
-        cve, own = a.get("cve_id"), a.get("repository_advisory_url") or ""
+        # Microsoft's often leave the CVE field empty and name it in this fixed title. A CVE mentioned
+        # anywhere else may be a different flaw, such as "incomplete fix for CVE-...", so only trust this form.
+        titled = re.match(r"Microsoft Security Advisory (CVE-\d{4}-\d{4,})\b", a.get("summary") or "")
+        cve, own = a.get("cve_id") or (titled and titled[1]), a.get("repository_advisory_url") or ""
         # the project's own advisory, as a web page rather than the API address GitHub gives
         own = re.fullmatch(r"https://api\.github\.com/repos/([\w.-]+/[\w.-]+)/security-advisories/(GHSA-[\w-]+)", own)
         repo = re.fullmatch(r"https://github\.com/([\w.-]+)/([\w.-]+?)(\.git)?/?", a.get("source_code_location") or "")
@@ -661,7 +664,10 @@ def cve_rows(data, cfg, now):
     kev = {v["id"]: v for v in data["kev"] or []}
     known = {c["id"]: c for c in data["criticals"] + data["scores"] + [c for g in data["updates"] for c in g] + (data["cves"] or [])}
     new = {c["id"] for c in data["cves"] or []}
-    github = {a["cve"] or a["id"]: a for a in data["github"]}
+    github = {}
+    for a in data["github"]:
+        first = github.setdefault(a["cve"] or a["id"], {**a, "pkg": []})      # several advisories can share a CVE
+        first["pkg"] = list(dict.fromkeys(first["pkg"] + a["pkg"]))
     recent = (now - timedelta(days=cfg["site"]["kev_days"])).date().isoformat()
     rows = []
     for cid in {*kev, *new, *(c["id"] for c in data["criticals"]), *(c["id"] for g in data["updates"] for c in g), *github}:
