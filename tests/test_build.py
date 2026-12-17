@@ -236,7 +236,17 @@ class Tests(unittest.TestCase):
         self.assertEqual(near("argoproj/argo-workflows"), [("controls", "Argo Workflows")])
         self.assertEqual(near("kubernetes/ingress-nginx"), [("traffic", "ingress-nginx")])          # narrow entry wins
         self.assertEqual(near("kubernetes/kubernetes"), [("direct", "Kubernetes")])
-        self.assertEqual(near("evil-argoproj/argo-cd", "microsoft/windows", "linux/linux-kernel"), [])
+        self.assertEqual(near("evil-argoproj/argo-cd", "microsoft/windows-app-for-mac", "linux/evil", "examplecorp/php"), [])
+        both = lambda *p: {(hub, role, name) for hub, role, name, *_ in b.connections(CFG, list(p))}
+        self.assertEqual(both("containerd/containerd"), {("Kubernetes", "part", "containerd"), ("Linux", "containers", "containerd")})
+        self.assertEqual(both("n-able/n-central"), {("Windows", "controls", "N-central")})
+        self.assertEqual(both("microsoft/windows-server-2025", "microsoft/windows-11-version-25h2"), {("Windows", "direct", "Windows")})
+        self.assertEqual(both("mediatek,-inc./mediatek-chipset"), {("Android", "chips", "MediaTek")})
+        self.assertEqual(both("composer/acme-thing"), {("PHP", "packages", "Composer package")})
+        self.assertEqual(len(b.connections(CFG, ["linux/linux"])[0]), 3)                  # nothing to say beyond its own name
+        keep = lambda p, score: b.keep_month(CFG, {"on": [p], "score": score})
+        self.assertEqual([keep("linux/linux", 8.8), keep("samba/samba", 8.8), keep("samba/samba", 5.0), keep("red-hat/red-hat-enterprise-linux-9", 8.8),
+                          keep("php-group/php", 7.5), keep("jetbrains/teamcity", 3.0)], [False, True, False, False, True, True])
         rec = {"affected": [{"source": "x", "affectedData": [{"vendor": "Red Hat", "product": "Fine", "defaultStatus": "unaffected"},
                                                              {"vendor": "Red Hat", "product": "Hit", "defaultStatus": "affected"}]}],
                "configurations": [{"nodes": [{"cpeMatch": [{"vulnerable": True, "criteria": "cpe:2.3:a:argoproj:argo_cd:*:*:*:*:*:*:*:*"},
@@ -246,7 +256,10 @@ class Tests(unittest.TestCase):
         for h in hubs.values():
             self.assertTrue(set(h["loose"]) < set(h))
         for k in CFG["link"]:
-            self.assertIn(k["role"], hubs[k["hub"]]); self.assertTrue(k["source"].startswith("https://")); self.assertTrue(k["why"].endswith("."))
+            self.assertIn(k["role"], hubs[k["hub"]])
+            self.assertEqual("why" in k, "source" in k); self.assertTrue("why" in k or k["role"] == "direct", k["name"])
+            if "why" in k:
+                self.assertTrue(k["source"].startswith("https://")); self.assertTrue(k["why"].endswith("."))
             self.assertTrue(all(m == m.lower() and m.count("/") == 1 and " " not in m and "_" not in m for m in k["match"]), k["match"])
 
     def test_connection_shown_without_claiming_impact(self):
@@ -321,8 +334,10 @@ class Tests(unittest.TestCase):
     def test_outage_uses_last_good_copy_and_says_so(self):
         self.run_build()
         page, _ = self.run_build(now=NOW + timedelta(hours=2), fail=("known_exploited", "ncsc"))
-        self.assertIn("2 sources could not be reached", page)
+        self.assertIn("1 source could not be reached: CISA", page); self.assertEqual(page.count(">Not reached<"), 2)     # news gets some grace
         self.assertIn("CVE-2099-10001", page); self.assertIn("16:00 UTC copy", page)
+        page, _ = self.run_build(now=NOW + timedelta(hours=7), fail=("ncsc",))
+        self.assertIn("1 source could not be reached: NCSC", page)
 
     def test_total_outage_does_not_publish(self):
         with self.assertRaises(SystemExit):

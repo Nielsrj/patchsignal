@@ -201,8 +201,16 @@ def connections(cfg, products):
     found = {}
     for link in cfg["link"]:
         if link["hub"] not in found and any(fnmatchcase(p, m) for m in link["match"] for p in products):
-            found[link["hub"]] = [link["hub"], link["role"], link["name"], link["why"], link["source"]]
+            found[link["hub"]] = [link["hub"], link["role"], link["name"]] + [link[k] for k in ("why", "source") if k in link]
     return list(found.values())
+
+
+def keep_month(cfg, c):
+    """Connected CVEs stay for the month, short of the hundreds that the biggest platforms publish about themselves."""
+    hubs = {h["name"]: h for h in cfg["hub"]}
+    return any(hubs[hub].get("every") or (severity(c["score"]) in ("critical", "high") and role not in hubs[hub]["loose"]
+                                          and not (role == "direct" and hubs[hub].get("busy")))
+               for hub, role, *_ in connections(cfg, c.get("on", [])))
 
 
 def parse_nvd(raw):
@@ -261,7 +269,8 @@ def parse_advisories(raw):
                     "score": score, "cvss": ver, "sev": a["severity"], "desc": plain(a.get("summary"), 400),
                     "pkg": list(dict.fromkeys(f'{p["ecosystem"]}: {p["name"]}' for p in packages if p.get("name"))),
                     "fix": [f"https://github.com/{own[1]}/security/advisories/{own[2]}", 0] if own else None,
-                    "on": [slug(repo[1], repo[2])] if repo else []})
+                    "on": ([slug(repo[1], repo[2])] if repo else [])
+                          + [slug("composer", p["name"]) for p in packages if p.get("ecosystem") == "composer" and p.get("name")]})
     return out
 
 
@@ -497,15 +506,15 @@ def load_criticals(cfg, store, new, get):
     so read the whole month once a day, filter here, and add each run's new ones in between."""
     now, iso = store.now, lambda d: d.strftime("%Y-%m-%dT%H:%M:%S.000")
     start = iso(now - timedelta(days=cfg["site"]["critical_days"]))
-    old, full = store.read("criticals"), store.read("month_read_3")
+    old, full = store.read("criticals"), store.read("month_read_4")
     if old and full and full["at"] > (now - timedelta(hours=22)).isoformat():
         rows = old["data"] + new
     else:
         rows = fetch_nvd(cfg["nvd"]["url"], {"pubStartDate": start, "pubEndDate": iso(now)}, get) + new
-        store.write("month_read_3", True)
+        store.write("month_read_4", True)
     latest = {c["id"]: c for c in rows}
     return [c for c in latest.values() if c["published"] >= start
-            and (severity(c["score"]) == "critical" or connections(cfg, c.get("on", [])))]
+            and (severity(c["score"]) == "critical" or keep_month(cfg, c))]
 
 
 def track_updates(cfg, store, cves):
@@ -604,7 +613,7 @@ def link_html(cfg, found):
     roles = {h["name"]: h for h in cfg["hub"]}
     return "".join(f'<p class="conn"><strong>{esc(roles[hub][role])}</strong> {esc(name)}: {esc(why)} '
                    f'<a href="{esc(source)}">Source<span class="sr"> for how {esc(name)} connects to {esc(hub)}</span></a></p>'
-                   for hub, role, name, why, source in found)
+                   for hub, role, name, why, source in (k for k in found if len(k) == 5))
 
 
 def render_kev(v, scores, cfg):
@@ -752,7 +761,7 @@ def render(cfg, data, status, now):
     missing = ('<p class="warn">The NVD could not be reached, so new CVEs are missing. '
                'Check <a href="https://nvd.nist.gov/vuln/search">the NVD directly</a>.</p>') if cves is None else ""
     hub_opts = "".join(f'<optgroup label="{esc(h["name"])}" data-loose="{" ".join(h["loose"])}"><option value="{esc(h["name"])}">{esc(h["name"])} and what is close to it</option>'
-                       + "".join(f'<option value="{esc(h["name"])}/{r}">{esc(t)}</option>' for r, t in h.items() if r not in ("name", "loose")) + "</optgroup>"
+                       + "".join(f'<option value="{esc(h["name"])}/{r}">{esc(t)}</option>' for r, t in h.items() if r not in ("name", "loose", "every", "busy")) + "</optgroup>"
                        for h in cfg["hub"])
     full_html = f"""{missing}<form class="filter" hidden><label>Search <input type="search" id="q" placeholder="Product, vendor or CVE"></label>
 <label>Show <select id="set"><option value="">All CVEs</option><option value="exploited">Exploited only</option><option value="ransomware">Used in ransomware</option></select></label>
@@ -762,7 +771,7 @@ def render(cfg, data, status, now):
 <div id="none" class="note" hidden></div>
 <ul class="list" id="cves">{"".join(render_cve(w, cfg) for w in rows[:50])}</ul>
 <button type="button" id="more" hidden>Show more</button>
-<p class="lede">This page covers all {len(by_id):,} CVEs on CISA's exploited list, every CVE published in the last {site["cve_days"]} days, critical ones and those connected to {" or ".join(h["name"] for h in cfg["hub"])} from the last {site["critical_days"]} days, GitHub's {" and ".join(cfg["github"]["severities"])} advisories for open source packages from the last {cfg["github"]["days"]} days, and big updates from the last {site["update_days"]}. For anything else, <a href="https://nvd.nist.gov/vuln/search">search the NVD</a>.</p>
+<p class="lede">This page covers all {len(by_id):,} CVEs on CISA's exploited list, every CVE published in the last {site["cve_days"]} days, critical ones from the last {site["critical_days"]} days, GitHub's {" and ".join(cfg["github"]["severities"])} advisories for open source packages from the last {cfg["github"]["days"]} days, and big updates from the last {site["update_days"]} days. High-rated flaws in tools that work closely with {", ".join(h["name"] for h in cfg["hub"][:-1])} or {cfg["hub"][-1]["name"]} also stay for {site["critical_days"]} days. For anything else, <a href="https://nvd.nist.gov/vuln/search">search the NVD</a>.</p>
 <p class="lede">Fix links go to the vendor's own page about that CVE. Read it to find the update for your version. This site does not test fixes or know what you have installed.</p>
 <p class="lede">"Connected to" shows how two products relate, such as one that deploys to the other. It does not mean this flaw reaches both. We list the connections by hand from official pages, so some will be missing.</p>"""
     top, grouped = [], {c["id"] for g in data["updates"] for c in g}
@@ -812,7 +821,11 @@ def render(cfg, data, status, now):
 <button type="button" id="nmore" hidden>Show more</button>
 <p class="lede">Country means where the source is based, not where the incident happened. This site started collecting on {day(archive["started"])} {archive["started"][:4]} and keeps 12 months.</p></section>"""
 
-    down = [s for s in status if not s["ok"]]
+    # A news site that misses one run is usually back for the next, so only warn once its copy is getting old.
+    # Vulnerability sources get no such grace.
+    late = (now - timedelta(hours=site["late_hours"])).isoformat()
+    news = {s["name"] for s in cfg["news"]}
+    down = [s for s in status if not s["ok"] and (s["name"] not in news or not s["at"] or s["at"] < late)]
     warn = ""
     if down:
         warn = ('<p class="warn" role="status">' + plural(len(down), "source") + " could not be reached: "

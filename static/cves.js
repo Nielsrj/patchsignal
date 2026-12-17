@@ -57,7 +57,7 @@ function draw1(w, full) {
     p.append(link);
     body.append(p);
   }
-  for (const [hub, role, name, why, source] of w.k || []) {
+  for (const [hub, role, name, why, source] of (w.k || []).filter((k) => k.length === 5)) {
     const p = el("p", "", "conn"), a = el("a", "Source");
     a.href = source;
     a.append(el("span", ` for how ${name} connects to ${hub}`, "sr"));
@@ -94,7 +94,7 @@ function draw() {
     const b = el("button", `Show ${around.toLocaleString("en-GB")} CVEs in ${near} and what is close to it`);
     b.type = "button";
     b.addEventListener("click", () => { $("#q").value = ""; $("#hub").value = near; change(); });
-    note.append(el("p", `Tools that deploy to ${near}, or carry its traffic, may not mention it by name.`), b);
+    note.append(el("p", `Products that work closely with ${near} may not mention it by name.`), b);
   }
   if (!hits.length) note.append(el("p", `No CVEs match${q ? ` ${q}` : ""} here. Older ones that are not critical or exploited are only on the NVD.`));
   if (q && hidden) {

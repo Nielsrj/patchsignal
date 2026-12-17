@@ -2,17 +2,66 @@
 # and a connection never means a flaw reaches the platform.
 # match:  vendor/product as CVE records and CISA write them, lower case, spaces and _ as -, * for anything.
 #         The first entry that matches wins, so put narrow ones first.
+# why:    shown under the CVE. Left out for a platform's own flaws when it would only repeat the product's name.
 # source: an official page that backs up "why". No page, no entry.
+# Hubs:   loose = roles left out of the main "close to it" view, or they swamp it.
+#         every = keep all its CVEs for the month. The rest keep only high and critical ones.
+#         busy  = has hundreds of its own CVEs a month, so those get the normal few days unless critical or exploited.
 
 [[hub]]
 name = "Kubernetes"
-loose = ["feeds", "beside"]               # left out of the main "close to it" view, or they swamp it
+every = true
+loose = ["feeds", "beside"]
 direct = "Kubernetes itself"
 part = "Part of Kubernetes"
 controls = "Controls Kubernetes"
 traffic = "Carries Kubernetes traffic"
 feeds = "Feeds Kubernetes"
 beside = "Used alongside Kubernetes"
+
+[[hub]]
+name = "Windows"
+busy = true
+loose = ["apps"]
+direct = "Windows itself"
+part = "Comes with Windows"
+controls = "Manages Windows machines"
+protects = "Protects Windows machines"
+apps = "Runs on Windows"
+
+[[hub]]
+name = "Linux"
+busy = true
+loose = ["distro"]                        # Red Hat alone is named in hundreds of open source flaws a month
+direct = "Linux kernel"
+part = "Core Linux tool"
+controls = "Manages Linux machines"
+containers = "Runs containers on Linux"
+distro = "Linux distribution"
+
+[[hub]]
+name = "PHP"
+loose = ["server"]                        # web servers run plenty that isn't PHP
+direct = "PHP itself"
+framework = "PHP building block"
+apps = "Built with PHP"
+packages = "PHP package"
+server = "Can serve PHP sites"
+
+[[hub]]
+name = "Chrome"
+busy = true
+loose = []
+direct = "Chrome itself"
+built = "Built on the same code as Chrome"
+
+[[hub]]
+name = "Android"
+busy = true
+loose = []
+direct = "Android itself"
+chips = "Chips in Android devices"
+makers = "Makes Android devices"
 
 [[link]]
 hub = "Kubernetes"
@@ -397,3 +446,749 @@ name = "KubeVirt"
 match = ["kubevirt/*"]
 why = "Runs virtual machines in a cluster."
 source = "https://kubernetes.io/docs/concepts/cluster-administration/addons/"
+
+# ---- Windows ----
+
+[[link]]
+hub = "Windows"
+role = "part"
+name = ".NET Framework"
+match = ["microsoft/.net-framework*", "microsoft/microsoft-.net-framework*"]
+why = "Included with Windows, and runs many business apps."
+source = "https://learn.microsoft.com/en-us/dotnet/framework/install/on-windows-and-server"
+
+[[link]]
+hub = "Windows"
+role = "part"
+name = "IIS"
+match = ["microsoft/internet-information-service*", "microsoft/iis*"]
+why = "The web server built into Windows."
+source = "https://learn.microsoft.com/en-us/training/paths/administer-internet-information-services/"
+
+[[link]]
+hub = "Windows"
+role = "part"
+name = "Microsoft Defender Antivirus"
+match = ["microsoft/windows-defender", "microsoft/defender", "microsoft/malware-protection-engine", "microsoft/microsoft-malware-protection-engine", "microsoft/microsoft-defender-antimalware*"]
+why = "The antivirus built into Windows."
+source = "https://learn.microsoft.com/en-us/windows/security/operating-system-security/virus-and-threat-protection/microsoft-defender-antivirus"
+
+[[link]]
+hub = "Windows"
+role = "controls"
+name = "Active Directory"
+match = ["microsoft/active-directory*"]
+why = "Holds the user accounts and passwords for a Windows network."
+source = "https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/get-started/virtual-dc/active-directory-domain-services-overview"
+
+[[link]]
+hub = "Windows"
+role = "controls"
+name = "Microsoft Entra Connect"
+match = ["microsoft/microsoft-entra-connect*", "microsoft/azure-ad-connect*", "microsoft/azure-active-directory-connect*"]
+why = "Links a company's own Active Directory to Microsoft's cloud sign-in."
+source = "https://learn.microsoft.com/en-us/entra/identity/hybrid/connect/whatis-azure-ad-connect"
+
+[[link]]
+hub = "Windows"
+role = "controls"
+name = "Configuration Manager"
+match = ["microsoft/configuration-manager*", "microsoft/microsoft-configuration-manager*"]
+why = "Installs apps and updates on a company's computers."
+source = "https://learn.microsoft.com/en-us/intune/endpoint-manager-overview"
+
+[[link]]
+hub = "Windows"
+role = "controls"
+name = "Microsoft Intune"
+match = ["microsoft/*intune*"]
+why = "Manages a company's computers and phones from the cloud."
+source = "https://learn.microsoft.com/en-us/intune/fundamentals/what-is-intune"
+
+[[link]]
+hub = "Windows"
+role = "controls"
+name = "Windows Admin Center"
+match = ["microsoft/windows-admin-center*"]
+why = "Manages Windows computers and servers from a browser."
+source = "https://learn.microsoft.com/en-us/windows-server/manage/windows-admin-center/understand/what-is"
+
+[[link]]
+hub = "Windows"
+role = "controls"
+name = "ScreenConnect"
+match = ["connectwise/screenconnect*"]
+why = "Lets support staff control a computer with nobody sitting at it."
+source = "https://docs.connectwise.com/ScreenConnect_Documentation/Get_started/Remote_access_guide"
+
+[[link]]
+hub = "Windows"
+role = "controls"
+name = "N-central"
+match = ["n-able/n-central*"]
+why = "Monitors and manages computers, often for many companies at once."
+source = "https://documentation.n-able.com/N-central/userguide/Content/Deploying/Agent/Agents_Overview.html"
+
+[[link]]
+hub = "Windows"
+role = "controls"
+name = "Kaseya VSA"
+match = ["kaseya/vsa*", "kaseya/virtual-system*"]
+why = "Monitors and manages computers remotely."
+source = "https://www.kaseya.com/products/kaseya-vsa/"
+
+[[link]]
+hub = "Windows"
+role = "controls"
+name = "Ivanti Endpoint Manager"
+match = ["ivanti/endpoint-manager", "ivanti/endpoint-manager-(epm)", "ivanti/endpoint-manager-20*"]
+why = "Manages a company's computers."
+source = "https://www.ivanti.com/products/endpoint-manager"
+
+[[link]]
+hub = "Windows"
+role = "controls"
+name = "ManageEngine Endpoint Central"
+match = ["zoho*/*desktop-central*", "zoho*/*endpoint-central*", "manageengine/*endpoint-central*"]
+why = "Installs software and patches on a company's computers."
+source = "https://www.manageengine.com/products/desktop-central/"
+
+[[link]]
+hub = "Windows"
+role = "controls"
+name = "Tanium"
+match = ["tanium/tanium-server", "tanium/tanium-client", "tanium/tanium-module-server", "tanium/tanium-zone-server", "tanium/server", "tanium/client"]
+why = "Runs on each computer so IT staff can manage it."
+source = "https://docs.tanium.com/en/user-guides/tanium-platform-management/tanium-client-configuration/monitoring-managing-and-maintaining-tanium-clients/managing-tanium-clients/manage-the-tanium-client-on-windows"
+
+[[link]]
+hub = "Windows"
+role = "controls"
+name = "TeamViewer"
+match = ["teamviewer/full-client*", "teamviewer/host*", "teamviewer/remote*", "teamviewer/teamviewer"]
+why = "Lets someone control a computer from elsewhere."
+source = "https://www.teamviewer.com/en/solutions/use-cases/remote-desktop/windows/"
+
+[[link]]
+hub = "Windows"
+role = "controls"
+name = "BeyondTrust Remote Support"
+match = ["beyondtrust/*remote*"]
+why = "Lets support staff control a computer with nobody sitting at it."
+source = "https://docs.beyondtrust.com/rs/docs/jump-client-guide"
+
+[[link]]
+hub = "Windows"
+role = "controls"
+name = "SimpleHelp"
+match = ["simplehelp/*", "simple-help/*"]
+why = "Lets support staff control a computer with nobody sitting at it."
+source = "https://simple-help.com/unattended-remote-access"
+
+[[link]]
+hub = "Windows"
+role = "protects"
+name = "Veeam Backup & Replication"
+match = ["veeam/backup-and-replication*", "veeam/backup-&-replication*", "veeam/veeam-backup*"]
+why = "Backs up Windows machines, and can restore them."
+source = "https://helpcenter.veeam.com/docs/vbr/userguide/overview.html"
+
+[[link]]
+hub = "Windows"
+role = "protects"
+name = "Trend Micro Apex One"
+match = ["trend-micro/*apex-one*", "trend-micro,-inc./*apex-one*", "trendmicro/apex-one*"]
+why = "Security software installed on each Windows machine."
+source = "https://docs.trendmicro.com/all/ent/apex-one/2019/en-us/apexOne_2019_server_readme.htm"
+
+[[link]]
+hub = "Windows"
+role = "apps"
+name = "Exchange Server"
+match = ["microsoft/exchange-server*", "microsoft/exchange", "microsoft/microsoft-exchange-server*"]
+why = "An email server that runs on Windows Server."
+source = "https://learn.microsoft.com/en-us/exchange/plan-and-deploy/supportability-matrix"
+
+[[link]]
+hub = "Windows"
+role = "apps"
+name = "SharePoint Server"
+match = ["microsoft/sharepoint", "microsoft/sharepoint-server*", "microsoft/microsoft-sharepoint-server*", "microsoft/microsoft-sharepoint-enterprise*"]
+why = "A file sharing site that runs on Windows Server."
+source = "https://learn.microsoft.com/en-us/sharepoint/install/software-requirements-for-sharepoint-servers-for-sharepoint-server-subscription-edition"
+
+[[link]]
+hub = "Windows"
+role = "apps"
+name = "SQL Server"
+match = ["microsoft/sql-server*", "microsoft/microsoft-sql-server-20*"]
+why = "A database that can run on Windows."
+source = "https://learn.microsoft.com/en-us/sql/sql-server/install/hardware-and-software-requirements-for-installing-sql-server-2025"
+
+[[link]]
+hub = "Windows"
+role = "direct"
+name = "Windows"
+match = ["microsoft/windows", "microsoft/windows-1*", "microsoft/windows-7*", "microsoft/windows-8*", "microsoft/windows-server*", "microsoft/windows-ancillary*", "microsoft/windows-cng*", "microsoft/windows-com+*", "microsoft/remote-desktop-services"]
+
+# ---- Linux ----
+
+[[link]]
+hub = "Linux"
+role = "part"
+name = "glibc"
+match = ["gnu/glibc", "the-gnu-c-library/glibc", "gnu-c-library/*"]
+why = "The C library that Linux services such as systemd need."
+source = "https://github.com/systemd/systemd/blob/main/README"
+
+[[link]]
+hub = "Linux"
+role = "part"
+name = "systemd"
+match = ["systemd/*", "systemd-project/*", "freedesktop/systemd"]
+why = "Starts and manages a Linux system's services."
+source = "https://github.com/systemd/systemd/blob/main/README"
+
+[[link]]
+hub = "Linux"
+role = "part"
+name = "OpenSSH"
+match = ["openbsd/openssh", "openssh/*"]
+why = "Remote sign-in to Linux servers."
+source = "https://github.com/openssh/openssh-portable"
+
+[[link]]
+hub = "Linux"
+role = "part"
+name = "OpenSSL"
+match = ["openssl/*"]
+why = "Encryption used by Linux tools such as OpenSSH."
+source = "https://github.com/openssh/openssh-portable"
+
+[[link]]
+hub = "Linux"
+role = "part"
+name = "sudo"
+match = ["sudo-project/*", "sudo/*"]
+why = "Gives chosen users limited admin rights."
+source = "https://github.com/sudo-project/sudo"
+
+[[link]]
+hub = "Linux"
+role = "part"
+name = "polkit"
+match = ["polkit-org/*", "polkit-project/*", "freedesktop/polkit", "polkit/*"]
+why = "Lets ordinary programs ask privileged ones to act."
+source = "https://github.com/polkit-org/polkit"
+
+[[link]]
+hub = "Linux"
+role = "part"
+name = "Linux-PAM"
+match = ["linux-pam/*"]
+why = "Handles sign-in for programs on Linux."
+source = "https://github.com/linux-pam/linux-pam"
+
+[[link]]
+hub = "Linux"
+role = "part"
+name = "util-linux"
+match = ["util-linux/*", "kernel/util-linux"]
+why = "A collection of basic Linux tools."
+source = "https://github.com/util-linux/util-linux"
+
+[[link]]
+hub = "Linux"
+role = "part"
+name = "CUPS"
+match = ["openprinting/*"]
+why = "Handles printing on Linux."
+source = "https://github.com/OpenPrinting/cups"
+
+[[link]]
+hub = "Linux"
+role = "part"
+name = "Avahi"
+match = ["avahi/*"]
+why = "Finds devices on a network, mainly on Linux."
+source = "https://github.com/avahi/avahi"
+
+[[link]]
+hub = "Linux"
+role = "part"
+name = "Samba"
+match = ["samba/*", "samba-team/*"]
+why = "Shares files and printers between Linux and Windows."
+source = "https://github.com/samba-team/samba"
+
+[[link]]
+hub = "Linux"
+role = "controls"
+name = "Ansible"
+match = ["ansible/*", "redhat/ansible*", "red-hat/red-hat-ansible*", "red-hat/ansible*"]
+why = "Sets up and changes many servers at once."
+source = "https://github.com/ansible/ansible"
+
+[[link]]
+hub = "Linux"
+role = "controls"
+name = "Salt"
+match = ["vmware/salt*", "saltproject/*", "saltstack/*", "salt-project/*"]
+why = "Sets up and manages many servers at once."
+source = "https://github.com/saltstack/salt"
+
+[[link]]
+hub = "Linux"
+role = "controls"
+name = "Puppet"
+match = ["puppet/*", "puppetlabs/*", "perforce/puppet*"]
+why = "Sets up and manages many servers at once."
+source = "https://github.com/puppetlabs/puppet"
+
+[[link]]
+hub = "Linux"
+role = "controls"
+name = "Foreman"
+match = ["theforeman/*", "red-hat/red-hat-satellite*", "redhat/satellite*"]
+why = "Sets up and manages servers. Red Hat Satellite is built on it."
+source = "https://github.com/theforeman/foreman"
+
+[[link]]
+hub = "Linux"
+role = "controls"
+name = "Webmin"
+match = ["webmin/*"]
+why = "A web page for managing a server."
+source = "https://github.com/webmin/webmin"
+
+[[link]]
+hub = "Linux"
+role = "controls"
+name = "Cockpit"
+match = ["cockpit-project/*"]
+why = "A web page for managing a Linux server."
+source = "https://github.com/cockpit-project/cockpit"
+
+[[link]]
+hub = "Linux"
+role = "containers"
+name = "Docker"
+match = ["docker/docker-engine", "docker/docker", "docker/engine", "moby/*", "mobyproject/*"]
+why = "Builds and runs containers."
+source = "https://github.com/moby/moby"
+
+[[link]]
+hub = "Linux"
+role = "containers"
+name = "Podman"
+match = ["containers/podman*", "podman/*", "podman-project/*"]
+why = "Runs containers on Linux."
+source = "https://github.com/containers/podman"
+
+[[link]]
+hub = "Linux"
+role = "containers"
+name = "containerd"
+match = ["containerd/*", "linuxfoundation/containerd"]
+why = "Runs containers."
+source = "https://github.com/containerd/containerd"
+
+[[link]]
+hub = "Linux"
+role = "containers"
+name = "runc"
+match = ["opencontainers/runc", "linuxfoundation/runc"]
+why = "Starts and runs containers on Linux."
+source = "https://github.com/opencontainers/runc"
+
+[[link]]
+hub = "Linux"
+role = "containers"
+name = "LXD and Incus"
+match = ["canonical/lxd", "lxc/*", "linuxcontainers/*"]
+why = "Runs whole Linux systems in containers or virtual machines."
+source = "https://github.com/lxc/incus"
+
+[[link]]
+hub = "Linux"
+role = "direct"
+name = "Linux kernel"
+match = ["linux/linux", "linux/linux-kernel", "linux/kernel"]
+
+[[link]]
+hub = "Linux"
+role = "distro"
+name = "Red Hat Enterprise Linux"
+match = ["red-hat/red-hat-enterprise-linux*", "redhat/enterprise-linux*"]
+why = "Red Hat lists its Linux as affected."
+source = "https://learn.microsoft.com/en-us/azure/virtual-machines/linux/endorsed-distros"
+
+[[link]]
+hub = "Linux"
+role = "distro"
+name = "Ubuntu"
+match = ["canonical/ubuntu*"]
+why = "Named as affected in the CVE record."
+source = "https://learn.microsoft.com/en-us/azure/virtual-machines/linux/endorsed-distros"
+
+[[link]]
+hub = "Linux"
+role = "distro"
+name = "Debian"
+match = ["debian/debian*"]
+why = "Named as affected in the CVE record."
+source = "https://learn.microsoft.com/en-us/azure/virtual-machines/linux/endorsed-distros"
+
+[[link]]
+hub = "Linux"
+role = "distro"
+name = "SUSE Linux Enterprise"
+match = ["suse/*linux-enterprise*"]
+why = "Named as affected in the CVE record."
+source = "https://learn.microsoft.com/en-us/azure/virtual-machines/linux/endorsed-distros"
+
+[[link]]
+hub = "Linux"
+role = "distro"
+name = "Oracle Linux"
+match = ["oracle/linux", "oracle-corporation/oracle-linux*"]
+why = "Named as affected in the CVE record."
+source = "https://learn.microsoft.com/en-us/azure/virtual-machines/linux/endorsed-distros"
+
+# ---- PHP ----
+
+[[link]]
+hub = "PHP"
+role = "direct"
+name = "PHP"
+match = ["php-group/php", "php/php", "php/fastcgi*"]
+
+[[link]]
+hub = "PHP"
+role = "framework"
+name = "Composer"
+match = ["composer/composer"]
+why = "Installs the packages PHP projects depend on."
+source = "https://github.com/composer/composer"
+
+[[link]]
+hub = "PHP"
+role = "framework"
+name = "Symfony"
+match = ["symfony/*", "sensiolabs/symfony"]
+why = "A framework and set of parts that many PHP projects use."
+source = "https://github.com/symfony/symfony"
+
+[[link]]
+hub = "PHP"
+role = "framework"
+name = "Laravel"
+match = ["laravel/*"]
+why = "A framework for building PHP websites."
+source = "https://github.com/laravel/framework/blob/13.x/composer.json"
+
+[[link]]
+hub = "PHP"
+role = "framework"
+name = "Twig"
+match = ["twig/*", "twigphp/*", "twig-project/*", "symfony/twig"]
+why = "Builds web pages in PHP projects."
+source = "https://github.com/twigphp/Twig"
+
+[[link]]
+hub = "PHP"
+role = "framework"
+name = "Guzzle"
+match = ["guzzle/*", "guzzlephp/*"]
+why = "Makes web requests in PHP projects."
+source = "https://github.com/guzzle/guzzle"
+
+[[link]]
+hub = "PHP"
+role = "framework"
+name = "CodeIgniter"
+match = ["codeigniter4/*", "codeigniter/*", "bcit-ci/*"]
+why = "A framework for building PHP websites."
+source = "https://github.com/codeigniter4/CodeIgniter4"
+
+[[link]]
+hub = "PHP"
+role = "framework"
+name = "CakePHP"
+match = ["cakephp/*", "cakefoundation/cakephp"]
+why = "A framework for building PHP websites."
+source = "https://github.com/cakephp/cakephp"
+
+[[link]]
+hub = "PHP"
+role = "framework"
+name = "Yii"
+match = ["yiisoft/*", "yiiframework/*"]
+why = "A framework for building PHP websites."
+source = "https://github.com/yiisoft/yii2"
+
+[[link]]
+hub = "PHP"
+role = "apps"
+name = "WordPress"
+match = ["wordpress/*", "wordpress-foundation/*"]
+why = "Website software that needs PHP. Includes plugins listed under its name."
+source = "https://github.com/WordPress/WordPress/blob/master/wp-includes/version.php"
+
+[[link]]
+hub = "PHP"
+role = "apps"
+name = "Drupal"
+match = ["drupal/*"]
+why = "Website software that needs PHP. Includes its add-on modules."
+source = "https://github.com/drupal/drupal/blob/main/composer.json"
+
+[[link]]
+hub = "PHP"
+role = "apps"
+name = "Joomla"
+match = ["joomla!-project/*", "joomla/*", "joomla!/*"]
+why = "Website software that needs PHP."
+source = "https://github.com/joomla/joomla-cms"
+
+[[link]]
+hub = "PHP"
+role = "apps"
+name = "MediaWiki"
+match = ["wikimedia-foundation/mediawiki*", "mediawiki/*"]
+why = "Wiki software written in PHP. Includes its extensions."
+source = "https://github.com/wikimedia/mediawiki"
+
+[[link]]
+hub = "PHP"
+role = "apps"
+name = "TYPO3"
+match = ["typo3/*"]
+why = "Website software written in PHP. Includes its extensions."
+source = "https://github.com/TYPO3/typo3"
+
+[[link]]
+hub = "PHP"
+role = "apps"
+name = "Magento and Adobe Commerce"
+match = ["adobe/adobe-commerce*", "adobe/commerce*", "adobe/magento*", "magento/*"]
+why = "Online shop software that needs PHP."
+source = "https://github.com/magento/magento2/blob/2.4-develop/composer.json"
+
+[[link]]
+hub = "PHP"
+role = "apps"
+name = "Moodle"
+match = ["moodle/*"]
+why = "Online learning software that needs PHP."
+source = "https://github.com/moodle/moodle/blob/main/composer.json"
+
+[[link]]
+hub = "PHP"
+role = "apps"
+name = "Nextcloud Server"
+match = ["nextcloud/server", "nextcloud/nextcloud-server", "nextcloud/nextcloud"]
+why = "File sharing software that needs PHP."
+source = "https://github.com/nextcloud/server/blob/master/composer.json"
+
+[[link]]
+hub = "PHP"
+role = "apps"
+name = "Roundcube"
+match = ["roundcube/*"]
+why = "Webmail written in PHP."
+source = "https://github.com/roundcube/roundcubemail"
+
+[[link]]
+hub = "PHP"
+role = "apps"
+name = "phpMyAdmin"
+match = ["phpmyadmin/*"]
+why = "A database admin page that needs PHP."
+source = "https://github.com/phpmyadmin/phpmyadmin/blob/master/composer.json"
+
+[[link]]
+hub = "PHP"
+role = "apps"
+name = "GLPI"
+match = ["glpi-project/*"]
+why = "IT helpdesk software that needs PHP."
+source = "https://github.com/glpi-project/glpi"
+
+[[link]]
+hub = "PHP"
+role = "apps"
+name = "PrestaShop"
+match = ["prestashop/*"]
+why = "Online shop software written in PHP."
+source = "https://github.com/PrestaShop/PrestaShop"
+
+[[link]]
+hub = "PHP"
+role = "apps"
+name = "Craft CMS"
+match = ["craftcms/*", "craft-cms/*", "craft-cms-project/*"]
+why = "Website software written in PHP."
+source = "https://github.com/craftcms/cms"
+
+[[link]]
+hub = "PHP"
+role = "apps"
+name = "Matomo"
+match = ["matomo/*", "matomo-org/*"]
+why = "Website analytics written in PHP."
+source = "https://github.com/matomo-org/matomo"
+
+[[link]]
+hub = "PHP"
+role = "apps"
+name = "OpenCart"
+match = ["opencart/*", "n-a/opencart"]
+why = "Online shop software that needs PHP."
+source = "https://github.com/opencart/opencart/blob/master/composer.json"
+
+[[link]]
+hub = "PHP"
+role = "apps"
+name = "Shopware"
+match = ["shopware/*"]
+why = "Online shop software that uses PHP."
+source = "https://github.com/shopware/shopware"
+
+[[link]]
+hub = "PHP"
+role = "apps"
+name = "phpBB"
+match = ["phpbb/*"]
+why = "Forum software written in PHP."
+source = "https://github.com/phpbb/phpbb"
+
+[[link]]
+hub = "PHP"
+role = "packages"
+name = "Composer package"
+match = ["composer/*"]
+why = "Installed into PHP projects with Composer."
+source = "https://github.com/composer/composer"
+
+[[link]]
+hub = "PHP"
+role = "server"
+name = "Apache HTTP Server"
+match = ["apache/http-server", "apache-software-foundation/apache-http-server", "apache/httpd"]
+why = "A web server that can run PHP sites."
+source = "https://www.php.net/manual/en/install.unix.apache2.php"
+
+[[link]]
+hub = "PHP"
+role = "server"
+name = "NGINX"
+match = ["f5/nginx-open-source", "f5/nginx-plus", "f5/nginx", "nginx/nginx"]
+why = "A web server that can run PHP sites."
+source = "https://www.php.net/manual/en/install.unix.nginx.php"
+
+[[link]]
+hub = "PHP"
+role = "server"
+name = "LiteSpeed"
+match = ["litespeedtech/litespeed-web-server", "litespeedtech/openlitespeed", "litespeed-technologies/openlitespeed*", "litespeed-technologies/litespeed-web-server*"]
+why = "A web server that can run PHP sites."
+source = "https://www.php.net/manual/en/install.unix.litespeed.php"
+
+# ---- Chrome ----
+
+[[link]]
+hub = "Chrome"
+role = "built"
+name = "Microsoft Edge"
+match = ["microsoft/edge", "microsoft/edge-chromium", "microsoft/microsoft-edge-(chromium*", "microsoft/microsoft-edge"]
+why = "Microsoft's browser, built on Chromium like Chrome."
+source = "https://learn.microsoft.com/en-us/microsoft-edge/extensions/"
+
+[[link]]
+hub = "Chrome"
+role = "built"
+name = "Electron"
+match = ["electron/*", "electronjs/*"]
+why = "Puts Chromium inside desktop apps such as Visual Studio Code."
+source = "https://github.com/electron/electron"
+
+[[link]]
+hub = "Chrome"
+role = "built"
+name = "Opera and Brave"
+match = ["opera/opera*", "brave/*"]
+why = "Built on Chromium, like Chrome."
+source = "https://learn.microsoft.com/en-us/microsoft-edge/extensions/"
+
+[[link]]
+hub = "Chrome"
+role = "direct"
+name = "Chrome"
+match = ["google/chrome", "google/chrome-*", "google/chromium*"]
+why = "Edge, Opera and Brave are built on the same code, so check those for updates too."
+source = "https://learn.microsoft.com/en-us/microsoft-edge/extensions/"
+
+# ---- Android ----
+
+[[link]]
+hub = "Android"
+role = "chips"
+name = "MediaTek"
+match = ["mediatek,-inc./*", "mediatek/*"]
+why = "Its fixes appear in Android's security bulletins."
+source = "https://source.android.com/docs/security/bulletin/2026/2026-11-01"
+
+[[link]]
+hub = "Android"
+role = "chips"
+name = "Qualcomm"
+match = ["qualcomm,-inc./snapdragon*", "qualcomm/multiple-chipsets", "qualcomm/chipsets"]
+why = "Its fixes appear in Android's security bulletins."
+source = "https://source.android.com/docs/security/bulletin/2026/2026-03-01"
+
+[[link]]
+hub = "Android"
+role = "chips"
+name = "Arm graphics"
+match = ["arm-ltd/*gpu*", "arm-ltd/mali*", "arm-ltd/immortalis*", "arm/mali*"]
+why = "Its fixes appear in Android's security bulletins."
+source = "https://source.android.com/docs/security/bulletin/2026/2026-12-01"
+
+[[link]]
+hub = "Android"
+role = "chips"
+name = "Imagination graphics"
+match = ["imagination-technologies/*"]
+why = "Its fixes appear in Android's security bulletins."
+source = "https://source.android.com/docs/security/bulletin/2026/2026-12-01"
+
+[[link]]
+hub = "Android"
+role = "makers"
+name = "Samsung"
+match = ["samsung-mobile/*", "samsung/mobile-devices", "samsung/android"]
+why = "Publishes its own fixes as well as Android's."
+source = "https://source.android.com/docs/security/bulletin/asb-overview"
+
+[[link]]
+hub = "Android"
+role = "makers"
+name = "Google Pixel"
+match = ["google/pixel*", "android/pixel"]
+why = "Publishes its own fixes as well as Android's."
+source = "https://source.android.com/docs/security/bulletin/asb-overview"
+
+[[link]]
+hub = "Android"
+role = "makers"
+name = "Motorola, OnePlus, Oppo or Vivo"
+match = ["motorola/phone*", "motorola-mobility/*", "oneplus/*", "oppo/*", "vivo/*"]
+why = "Publishes its own fixes as well as Android's."
+source = "https://source.android.com/docs/security/bulletin/asb-overview"
+
+[[link]]
+hub = "Android"
+role = "direct"
+name = "Android"
+match = ["google/android", "android/framework", "android/kernel", "android/runtime", "android/android*"]

@@ -19,6 +19,7 @@ front_page_cves = 30                      # the rest are on cves.html
 notice_days = 7                           # how long an announced fix stays up after its due date
 update_days = 7                           # how long a big update stays on the home page
 update_min = 20                           # CVEs sharing one vendor page before they count as a big update
+late_hours = 6                            # warn that a news site is down once its copy is this old
 
 [kev]
 name = "CISA Known Exploited Vulnerabilities"
