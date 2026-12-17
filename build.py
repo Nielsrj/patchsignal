@@ -536,6 +536,8 @@ def collect_all(cfg, store, get=http_get):
     scores = store.collect("kev_scores", cfg["nvd"]["name"] + ", scores for exploited CVEs",
                            lambda: (fetch_nvd(cfg["nvd"]["url"], {}, get), ""))
     github = store.collect("github", cfg["github"]["name"], lambda: (fetch_github(cfg["github"], now, get), ""))
+    own_advisory = {a["cve"]: a["fix"] for a in github or [] if a["cve"] and a["fix"]}
+    scores = [c if c.get("fix") or c["id"] not in own_advisory else {**c, "fix": own_advisory[c["id"]]} for c in scores or []]
     notices = []
     for src in cfg["notices"]:
         notices += store.collect("notice_" + src["id"], src["name"],

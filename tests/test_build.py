@@ -273,6 +273,18 @@ class Tests(unittest.TestCase):
         self.assertIn('<a href="https://github.com/advisories/GHSA-2222-3333-4444">GHSA-2222-3333-4444</a>', page)
         self.assertNotIn("nvd.nist.gov/vuln/detail/GHSA", page); self.assertNotIn("<b>package</b>", page)
 
+    def test_exploited_cve_borrows_github_fix_everywhere(self):
+        kept, fix = b.fetch_github, ["https://github.com/acme/thing/security/advisories/GHSA-2222-3333-8888", 0]
+        nofix = next(c["id"] for c in b.collect_all(copy.deepcopy(CFG), b.Store(self.cache, NOW), fake_get())["scores"] if not c.get("fix"))
+        try:
+            b.fetch_github = lambda *a: [{**g, "cve": nofix, "fix": fix} for g in kept(*a)[:1]]
+            page, _ = self.run_build()
+        finally:
+            b.fetch_github = kept
+        row = next(w for w in json.loads((self.out / "cves.json").read_text("utf-8")) if w["i"] == nofix)
+        self.assertEqual(row["f"], fix)
+        self.assertIn(f'href="{fix[0]}"', page.split('id="exploited"')[1].split('id="big"')[0].split('id="news"')[0])
+
     def test_github_cve_named_only_in_title(self):
         adv = lambda s: {"ghsa_id": "GHSA-2222-3333-4444", "severity": "high", "published_at": "2026-12-16T15:00:00Z", "summary": s}
         got = b.parse_advisories(json.dumps([adv("Microsoft Security Advisory CVE-2026-135352 - QUIC"), adv("Incomplete fix for CVE-2026-135352")]))
