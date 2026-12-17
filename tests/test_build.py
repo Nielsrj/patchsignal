@@ -83,6 +83,15 @@ def fake_get(fail=(), ransom="Unknown", published=None, done=False, big=0):
                     "metrics": {"cvssMetricV31": [{"type": "Primary", "cvssData": {"baseScore": 9.6 if i < 5 else 8.8}}]},
                     "references": [{"url": "https://chromereleases.googleblog.com/2099/x.html", "source": "x@google.com"}]}})
             return json.dumps(doc).encode()
+        if url.startswith(CFG["github"]["url"]):
+            if "severity=high" in url:
+                return b"[]"
+            adv = lambda g, cve, score, **k: {"ghsa_id": g, "cve_id": cve, "severity": "critical", "summary": "Sample <b>package</b> flaw", "published_at": "2026-12-16T15:00:00Z",
+                "cvss_severities": {"cvss_v3": {"score": score}}, "source_code_location": "https://github.com/argoproj/argo-cd",
+                "repository_advisory_url": f"https://api.github.com/repos/acme/thing/security-advisories/{g}",
+                "vulnerabilities": [{"package": {"ecosystem": "npm", "name": "@acme/thing"}}], **k}
+            return json.dumps([adv("GHSA-2222-3333-4444", None, 9.9), adv("GHSA-2222-3333-5555", "CVE-2099-20000", 9.0), adv("GHSA-2222-3333-6666", None, None),
+                               adv("GHSA-2222-3333-7777", None, 9.9, withdrawn_at="2026-12-16T16:00:00Z"), adv('GHSA-"><script>', None, 9.9)]).encode()
         if url == CFG["notices"][0]["url"]:
             return php(done)
         if "news/index.json" in url or "/news/20" in url:
@@ -146,7 +155,7 @@ class Tests(unittest.TestCase):
         ids = [w["i"] for w in rows]
         self.assertEqual(len(ids), len(set(ids)))
         # 60 new, 3 on the exploited list (one added 90 days ago), 1 older critical
-        self.assertEqual(len(ids), 64)
+        self.assertEqual(len(ids), 66)      # two of them GitHub advisories with no CVE
         self.assertIn("CVE-2099-10003", ids); self.assertIn("CVE-2099-30001", ids)
         self.assertEqual(ids[0], "CVE-2099-10001")    # recent and used in ransomware
         for f in ("index.html", "cves.html", "news.html"):
@@ -250,6 +259,28 @@ class Tests(unittest.TestCase):
         self.assertIn("does not mean this flaw reaches both", page)
         row = json.loads((self.out / "cves.json").read_text())[0]
         self.assertEqual(row["k"][0][:3], ["Kubernetes", "controls", "Sample"])
+
+    def test_github_advisories(self):
+        page, _ = self.run_build()
+        rows = {w["i"]: w for w in json.loads((self.out / "cves.json").read_text())}
+        self.assertEqual([i for i in rows if i.startswith("GHSA")], ["GHSA-2222-3333-4444", "GHSA-2222-3333-6666"])
+        alone, both, unscored = (rows[i] for i in ("GHSA-2222-3333-4444", "CVE-2099-20000", "GHSA-2222-3333-6666"))
+        self.assertEqual(alone["f"], ["https://github.com/acme/thing/security/advisories/GHSA-2222-3333-4444", 0])
+        self.assertEqual(alone["g"], ["GHSA-2222-3333-4444", ["npm: @acme/thing"]])
+        self.assertEqual(alone["k"][0][2], "Argo CD")
+        self.assertEqual((both["c"], "u" in both, both["g"][0]), (9.8, False, "GHSA-2222-3333-5555"))      # NVD's score and link stay
+        self.assertEqual((unscored["c"], unscored["s"]), (None, "critical"))
+        self.assertIn('<a href="https://github.com/advisories/GHSA-2222-3333-4444">GHSA-2222-3333-4444</a>', page)
+        self.assertNotIn("nvd.nist.gov/vuln/detail/GHSA", page); self.assertNotIn("<b>package</b>", page)
+
+    def test_github_splits_full_pages(self):
+        seen = []
+        def get(url, headers=None):
+            seen.append(url)
+            n = 100 if len(seen) == 1 else 1
+            return json.dumps([{"ghsa_id": "GHSA-2222-3333-" + "23456789cfghj"[len(seen)] * 4, "severity": "high", "published_at": "2026-12-16T15:00:00Z"}] * n).encode()
+        got = b.fetch_github({**CFG["github"], "severities": ["high"]}, NOW, get)
+        self.assertEqual((len(seen), len(got)), (3, 2))
 
     def test_untrusted_text_and_links(self):
         page, _ = self.run_build()

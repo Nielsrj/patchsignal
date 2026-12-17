@@ -12,6 +12,7 @@ function matcher(word) {
   return new RegExp((/^[a-z0-9]/.test(word) ? "(^|[^a-z0-9])" : "") + esc(word));
 }
 
+const severityOf = (w) => (w.c == null && w.s ? w.s : severity(w.c));      // w.s: rated in words by GitHub, no score
 const severity = (c) => (c == null ? "unscored" : c >= 9 ? "critical" : c >= 7 ? "high" : c >= 4 ? "medium" : c > 0 ? "low" : "none");
 const day = (d) => new Date(d.length > 10 ? d + "Z" : d).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
 
@@ -32,11 +33,11 @@ function connected(w, hub, role) {
 }
 
 function draw1(w, full) {
-  const sev = severity(w.c), li = el("li", "", "vuln"), box = el("p", "", `score ${sev}`), body = el("div"), meta = el("p", "", "meta");
-  box.append(el("b", w.c == null ? "?" : w.c.toFixed(1)), el("span", w.c == null ? "Not scored" : sev[0].toUpperCase() + sev.slice(1)));
+  const sev = severityOf(w), li = el("li", "", "vuln"), box = el("p", "", `score ${w.s ? "word " : ""}${sev}`), body = el("div"), meta = el("p", "", "meta");
+  box.append(el("b", w.s ? "Rated" : w.c == null ? "?" : w.c.toFixed(1)), el("span", sev === "unscored" ? "Not scored" : sev[0].toUpperCase() + sev.slice(1)));
   if (w.v) box.title = `CVSS ${w.v}`;
   const a = el("a", w.i), h = el("h3", w.t || "");
-  a.href = `https://nvd.nist.gov/vuln/detail/${w.i}`;
+  a.href = w.u ? `https://github.com/advisories/${w.u}` : `https://nvd.nist.gov/vuln/detail/${w.i}`;
   (w.t ? meta : h).append(a);
   if (w.p) meta.append(" ", el("span", `Published ${day(w.p)}`));
   if (w.a) meta.append(" ", el("span", `Confirmed exploited ${day(w.a)}`), " ", el("strong", w.r ? "Used in ransomware" : "Being exploited", "ransom"));
@@ -49,6 +50,13 @@ function draw1(w, full) {
     fix.append(["Official advisory: ", "Official fix page: ", "Official code fix: "][w.f[1]], link);
   } else fix.textContent = "No official fix page listed yet";
   body.append(fix);
+  if (w.g) {
+    const [ghsa, names] = w.g, p = el("p", `${names.length > 1 ? "Packages" : "Package"}: ${names.slice(0, 4).join(", ")}${names.length > 4 ? ` and ${names.length - 4} more` : ""}. `, "conn");
+    const link = el("a", "GitHub advisory");
+    link.href = `https://github.com/advisories/${ghsa}`;
+    p.append(link);
+    body.append(p);
+  }
   for (const [hub, role, name, why, source] of w.k || []) {
     const p = el("p", "", "conn"), a = el("a", "Source");
     a.href = source;
@@ -65,7 +73,7 @@ function draw() {
   const sev = $("#sev").value.split(" ").filter(Boolean), set = $("#set").value, [hub, role] = $("#hub").value.split("/");
   let found = rows.filter((w) => (!from || (w.f && w.f[0] === from)) && tests.every((t) => t.test(w.text)));
   if (q) found = [...found.filter((w) => w.a), ...found.filter((w) => !w.a)];   // exploited first
-  const hits = found.filter((w) => (!sev.length || sev.includes(severity(w.c))) && (!set || (set === "ransomware" ? w.r : w.a))
+  const hits = found.filter((w) => (!sev.length || sev.includes(severityOf(w))) && (!set || (set === "ransomware" ? w.r : w.a))
     && (!hub || connected(w, hub, role)));
   $("#cves").replaceChildren(...hits.slice(0, limit).map((w) => draw1(w, Boolean(q))));
   $("#more").hidden = hits.length <= limit;
@@ -112,7 +120,7 @@ async function start() {
   const r = await fetch("cves.json");
   if (!r.ok) return;                       // the server-rendered list stays as it is
   rows = await r.json();
-  for (const w of rows) w.text = [w.i, w.t, w.n, w.x].filter(Boolean).join(" ").toLowerCase();
+  for (const w of rows) w.text = [w.i, w.t, w.n, w.x, ...(w.g ? [w.g[0], ...w.g[1]] : [])].filter(Boolean).join(" ").toLowerCase();
   $("#q").value = new URLSearchParams(location.search).get("q") || "";
   const page = new URLSearchParams(location.search).get("from");
   if (rows.some((w) => w.f && w.f[0] === page)) from = page;

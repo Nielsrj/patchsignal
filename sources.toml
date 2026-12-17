@@ -28,6 +28,13 @@ url = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabil
 name = "NIST National Vulnerability Database"
 url = "https://services.nvd.nist.gov/rest/json/cves/2.0"
 
+# Open source packages (npm, PyPI, NuGet, Go and so on). Only advisories GitHub has reviewed, so no malware listings.
+[github]
+name = "GitHub Advisory Database"
+url = "https://api.github.com/advisories"
+severities = ["critical", "high"]
+days = 30
+
 # ---- Vendors that announce fixes before releasing them ----
 # category: only entries the vendor files under this feed category are read as notices.
 [[notices]]
@@ -89,6 +96,24 @@ country = "Global"
 kind = "project"
 url = "https://www.debian.org/security/dsa-long"
 link_hosts = ["lists.debian.org"]
+
+# ---- Big vendors' own bulletins ----
+[[news]]
+id = "aws"
+name = "AWS Security Bulletins"
+country = "US"
+kind = "company"
+url = "https://aws.amazon.com/security/security-bulletins/rss/feed/"
+link_hosts = ["aws.amazon.com"]
+
+[[news]]
+id = "chrome"
+name = "Google Chrome Releases"
+country = "US"
+kind = "company"
+url = "https://chromereleases.googleblog.com/feeds/posts/default/-/Stable%20updates?redirect=false&max-results=15"
+link_hosts = ["chromereleases.googleblog.com"]
+prefix = "Google Chrome: "                # its headlines never say which product they mean
 
 # ---- Security companies (research teams, not marketing blogs) ----
 [[news]]
