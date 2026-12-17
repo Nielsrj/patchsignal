@@ -4,6 +4,7 @@
 Standard library only, so there is no dependency tree to patch.
 Run:  python build.py            writes ./public
 Env:  NVD_API_KEY (optional)     raises the NVD rate limit
+      NTFY_TOPIC (optional)      turns on phone alerts. Anyone who knows it can read and post, so keep it secret
 """
 import hashlib
 import html
@@ -64,6 +65,13 @@ def http_get(url, headers=None, tries=3):
             if attempt == tries - 1:
                 raise
             time.sleep(8 * (attempt + 1))
+
+
+def http_post(url, body):
+    req = urllib.request.Request(url, data=json.dumps(body).encode(), method="POST",
+                                 headers={"Content-Type": "application/json", "User-Agent": "patch-this-first/1.0"})
+    with OPENER.open(req, timeout=30) as r:
+        r.read(10_000)
 
 
 # ---------- parsing ----------
@@ -261,6 +269,8 @@ def parse_feed(raw, src, now):
             continue
         if src.get("cyber_only") and not CYBER_RE.search(title + " " + summary):
             continue
+        if CVE_RE.fullmatch(title) and summary:      # some feeds use the bare CVE number as the headline
+            title, summary = f"{title}: {summary}", ""
         items.append({"t": title, "x": summary, "l": link, "d": min(when, now).isoformat(), "s": src["id"]})
     if not seen:
         raise ValueError("feed had no readable items")
@@ -667,10 +677,10 @@ def render(cfg, data, status, now):
     places = sorted({s["country"] for s in cfg["news"]}, key=lambda c: (c != "UK", c))
     place_opts = "".join(f'<option value="{esc(c)}">{esc(c)} sources only</option>' for c in places)
     news_page = f"""<section id="archive" data-started="{esc(archive["started"])}">
-<p class="lede">Headlines from government agencies, security companies and the press. Search for an organisation, a product or a phrase.</p>
+<p class="lede">Headlines from government agencies, security companies, open source projects and the press. Search for an organisation, a product or a phrase.</p>
 <form class="filter" hidden><label>Search <input type="search" id="nq" placeholder="Council, company or phrase"></label>
 <label>Country <select id="country"><option value="">All countries</option>{place_opts}</select></label>
-<label>Type <select id="kind"><option value="">All types</option><option value="press">Press</option><option value="government">Government</option><option value="company">Security companies</option></select></label>
+<label>Type <select id="kind"><option value="">All types</option><option value="press">Press</option><option value="government">Government</option><option value="company">Security companies</option><option value="project">Open source projects</option></select></label>
 <output id="nshown" aria-live="polite"></output></form>
 <div id="nnone" class="note" hidden></div>
 <ul class="news wide" id="results">{"".join(news_row(i, True) for i in archive["items"][:50])}</ul>
@@ -776,7 +786,81 @@ def render_atom(cfg, data, recent, now):
             f'<updated>{now.isoformat()}</updated>{body}</feed>')
 
 
-def build(cfg, cache, out, now, get=http_get):
+def find_alerts(cfg, data, now):
+    """Everything from the last week worth a phone alert: {who: [event]}. Each key is only ever sent once."""
+    since = (now - timedelta(days=7)).isoformat()
+    info = {c["id"]: c for c in data["scores"]}
+    flipped = {f["id"] for f in data["flips"] if f["on"] >= since}
+    found = {}
+    for w in cfg["watch"]:
+        vendors, products = ({x.lower() for x in w.get(k, [])} for k in ("vendors", "products"))
+        events = found[w["name"]] = []
+        for v in data["kev"] or []:
+            if not (v["vendor"].lower() in vendors or v["product"].lower() in products):
+                continue
+            c = info.get(v["id"], {})
+            score = f' ({c["score"]:.1f})' if c.get("score") else ""
+            event = {"url": c["fix"][0] if c.get("fix") else f'https://nvd.nist.gov/vuln/detail/{v["id"]}', "ransom": v["ransomware"]}
+            if v["added"] >= since[:10]:
+                events.append({**event, "key": "exploited " + v["id"], "what": "being exploited", "t": f'{v["id"]}{score}: {v["title"]}'})
+            elif v["id"] in flipped:
+                events.append({**event, "key": "ransomware " + v["id"], "what": "now used in ransomware", "t": f'{v["id"]}{score}: {v["title"]}'})
+        for n in data["notices"]:
+            if n["vendor"] != w["name"]:
+                continue
+            if n["done"]:
+                events.append({"key": "released " + n["l"], "what": "security fixes released", "url": n["done"][0]["l"],
+                               "t": ", ".join(d["t"] for d in n["done"])})
+            else:
+                due = n["due"] and datetime.fromisoformat(n["due"])
+                at = f"due {due:%a} {due.day} {due:%b}" + (f", {due:%H:%M} UTC" if n["timed"] else "") if due else "no date given"
+                events.append({"key": "announced " + n["l"], "what": "security fix coming", "url": n["l"], "t": f'{n["t"]}, {at}',
+                               "future": not due or due > now})
+        events += [{"key": "feed " + i["l"], "what": "new security advisory", "url": i["l"], "t": i["t"]}
+                   for i in data["archive"]["items"] if i["s"] == w.get("feed") and i["d"] >= since[:10]
+                   and ("feed_only" not in w or set(w["feed_only"]) & set(i["t"].split()))]
+    return found
+
+
+def send_alerts(cfg, store, data, topic, post=http_post):
+    if not topic:
+        return print("phone alerts: off, NTFY_TOPIC is not set")
+    if not re.fullmatch(r"[-_A-Za-z0-9]{20,64}", topic):
+        return print("FAIL  phone alerts: NTFY_TOPIC must be 20 to 64 letters, digits, - or _", file=sys.stderr)
+    found, saved = find_alerts(cfg, data, store.now), store.read("alerted")
+    seen, site = set(saved["data"]) if saved else set(), cfg["site"]["url"]
+
+    def send(title, message, click, priority=3):
+        try:
+            post("https://ntfy.sh/", {"topic": topic, "title": title, "message": message, "click": click, "priority": priority})
+            return True
+        except (OSError, ValueError) as e:     # not marked as sent, so the next run tries again
+            print(f"FAIL  phone alert: {type(e).__name__} {getattr(e, 'code', '')}", file=sys.stderr)
+            return False
+
+    if not saved:     # first run: count what is already out as seen, but still send fixes that are yet to come
+        if not send(cfg["site"]["name"] + ": alerts are on", "Watching " + ", ".join(found) + ".", site):
+            return
+        seen = {e["key"] for events in found.values() for e in events if not e.get("future")}
+        store.write("alerted", sorted(seen))
+    sent = 0
+    for who, events in found.items():
+        new = [e for e in events if e["key"] not in seen]
+        if not new:
+            continue
+        kinds = list(dict.fromkeys(e["what"] for e in new))
+        title = f"{who}: {len(new)} {kinds[0].replace('advisory', 'advisories')}" if len(kinds) == 1 and len(new) > 1 else f"{who}: {' and '.join(kinds)}"
+        lines = [("Used in ransomware. " if e.get("ransom") else "") + e["t"] for e in new]
+        more = f"\nand {len(new) - 8} more" if len(new) > 8 else ""
+        urgent = 5 if any(e.get("ransom") for e in new) else 3 if kinds == ["new security advisory"] else 4
+        if send(title, "\n".join(plain(l, 300) for l in lines[:8]) + more, new[0]["url"] if len(new) == 1 else site, urgent):
+            seen |= {e["key"] for e in new}
+            sent += 1
+            store.write("alerted", sorted(seen))
+    print(f"phone alerts: {sent} sent")
+
+
+def build(cfg, cache, out, now, get=http_get, topic=None, post=http_post):
     store = Store(cache, now)
     data = collect_all(cfg, store, get)
     if not any(s["ok"] for s in store.status):
@@ -802,9 +886,11 @@ def build(cfg, cache, out, now, get=http_get):
     (out / "cves.json").write_text(json.dumps(rows, ensure_ascii=False, separators=(",", ":")), "utf-8")
     (out / "cves.html").write_text(full, "utf-8")
     (out / "exploited.xml").write_text(render_atom(cfg, data, recent, now), "utf-8")
+    send_alerts(cfg, store, data, topic, post)
     return store.status
 
 
 if __name__ == "__main__":
     config = tomllib.loads((ROOT / "sources.toml").read_text("utf-8"))
-    build(config, ROOT / "cache", ROOT / "public", datetime.now(UTC).replace(microsecond=0))
+    build(config, ROOT / "cache", ROOT / "public", datetime.now(UTC).replace(microsecond=0),
+          topic=os.environ.get("NTFY_TOPIC", "").strip())

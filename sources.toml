@@ -73,6 +73,23 @@ link_hosts = ["cyber.gc.ca"]
 
 # ACSC (Australia) left out: cyber.gov.au timed out on every try from GitHub's servers, Dec 2026.
 
+# ---- Open source projects that publish their own advisories ----
+[[news]]
+id = "kubernetes"
+name = "Kubernetes project"
+country = "Global"
+kind = "project"
+url = "https://kubernetes.io/docs/reference/issues-security/official-cve-feed/feed.xml"
+link_hosts = ["github.com"]
+
+[[news]]
+id = "debian"
+name = "Debian Security"
+country = "Global"
+kind = "project"
+url = "https://www.debian.org/security/dsa-long"
+link_hosts = ["lists.debian.org"]
+
 # ---- Security companies (research teams, not marketing blogs) ----
 [[news]]
 id = "microsoft"
@@ -256,3 +273,38 @@ country = "US"
 kind = "press"
 url = "https://krebsonsecurity.com/feed/"
 link_hosts = ["krebsonsecurity.com"]
+
+# ---- Phone alerts ----
+# Sent through ntfy when the repo secret NTFY_TOPIC is set. One message per name per run.
+# vendors and products are matched exactly against CISA's exploited list. feed is a [[news]] id: every new item alerts,
+# or only those naming a package in feed_only.
+# A [[notices]] vendor with the same name alerts when a fix is announced, and again when it is released.
+[[watch]]
+name = "Microsoft"
+vendors = ["Microsoft"]
+
+[[watch]]
+name = "PHP"
+vendors = ["PHP", "PHP Group"]
+
+[[watch]]
+name = "Kubernetes"
+vendors = ["Kubernetes"]
+feed = "kubernetes"                       # CISA has never listed a Kubernetes flaw, so use the project's own feed
+
+[[watch]]
+name = "Apple"
+vendors = ["Apple"]
+
+[[watch]]
+name = "Google"
+vendors = ["Google", "Android"]
+
+# Kernel CVEs come in the thousands, so alert on ones being exploited, plus Debian's own fixes for
+# core packages that nearly every server has. Debian publishes about two advisories a day in total.
+[[watch]]
+name = "Linux"
+feed = "debian"
+feed_only = ["linux", "glibc", "openssh", "openssl", "sudo", "systemd", "bash", "policykit-1", "xz-utils"]
+vendors = ["Linux", "GNU", "Sudo"]
+products = ["OpenSSH", "OpenSSL", "Polkit", "systemd", "XZ Utils"]

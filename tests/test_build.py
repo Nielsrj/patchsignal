@@ -106,7 +106,7 @@ class Tests(unittest.TestCase):
         self.assertTrue(any("Sampleton" in i["x"] and "<" not in i["x"] for i in items))
         self.assertFalse(any(i["s"].startswith("bbc") and "football" in i["t"] for i in items))
         self.assertTrue(any(i["s"] == "register" and "football" in i["t"] for i in items))
-        self.assertEqual({s["country"] for s in idx["sources"].values()}, {"UK", "US", "EU", "Canada", "Slovakia", "Israel"})
+        self.assertEqual({s["country"] for s in idx["sources"].values()}, {"UK", "US", "EU", "Canada", "Slovakia", "Israel", "Global"})
         self.assertIn('href="news.html"', (self.out / "index.html").read_text())
 
     def test_archive_survives_lost_cache_but_never_gets_wiped(self):
@@ -185,6 +185,39 @@ class Tests(unittest.TestCase):
         self.assertEqual(links, ["new", "exploited", "soon", "big", "news"])
         for i in links:
             self.assertIn(f'<section id="{i}"', page)
+
+    def test_phone_alerts(self):
+        cfg, sent, topic = copy.deepcopy(CFG), [], "t" * 24
+        cfg["watch"] = [{"name": "Example", "vendors": ["examplecorp"]}, {"name": "PHP", "vendors": ["PHP"]},
+                        {"name": "Kubernetes", "feed": "kubernetes"}, {"name": "Other", "vendors": ["Product"]}]
+        def run(hours=0, post=lambda u, m: sent.append(m), topic=topic, **k):
+            sent.clear(); b.build(cfg, self.cache, self.out, NOW + timedelta(hours=hours), fake_get(**k), topic, post)
+            return [m["title"] for m in sent]
+        self.assertEqual(run(topic=""), []); self.assertEqual(run(topic="short"), [])
+        def down(u, m): raise OSError("down")
+        run(post=down)
+        # first run: no flood of things already out, but the fix still to come is worth sending
+        self.assertEqual(run(), ["Patch This First: alerts are on", "PHP: security fix coming"])
+        self.assertIn("due Thu 17 Dec, 14:00 UTC", sent[1]["message"])
+        self.assertEqual(run(1), [])
+        self.assertEqual(run(2, ransom="Known"), ["Example: now used in ransomware"]); self.assertEqual(sent[0]["priority"], 5)
+        self.assertEqual(run(23, ransom="Known", post=down, done=True), [])
+        self.assertEqual(run(24, ransom="Known", done=True), ["PHP: security fixes released"])     # failed once, so tried again
+        self.assertEqual(run(25, ransom="Known", done=True), [])
+        seen = json.loads((self.cache / "alerted.json").read_text())["data"]
+        (self.cache / "alerted.json").write_text(json.dumps({"at": "", "data": [k for k in seen if "exploited" not in k and "feed" not in k]}))
+        self.assertEqual(run(26, ransom="Known", done=True), ["Example: 2 being exploited", "Kubernetes: 2 new security advisories"])
+        self.assertNotIn(topic, "".join(p.read_text("utf-8") for p in self.out.rglob("*") if p.is_file()))
+
+    def test_real_watch_list_matches_names_cisa_uses(self):
+        kev = [{"id": f"CVE-2099-{i}", "vendor": v, "product": p, "title": "t", "added": "2026-12-16", "ransomware": False}
+               for i, (v, p) in enumerate([("Microsoft", "Windows"), ("PHP Group", "PHP"), ("Android", "Framework"), ("OpenBSD", "OpenSSH"),
+                                           ("Linux", "Kernel"), ("Red Hat", "JBoss"), ("ThinkPHP", "x"), ("OpenBSD", "OpenSMTPD")])]
+        found = b.find_alerts(CFG, {"kev": kev, "scores": [], "flips": [], "notices": [], "archive": {"items": [
+            {"s": "debian", "t": t, "l": t, "d": "2026-12-16T00:00:00+00:00"} for t in
+            ("DSA-1-1 linux - security update", "DSA-2-1 linuxptp - security update", "DSA-3-1 ark - security update")]}}, NOW)
+        self.assertEqual({k: len(v) for k, v in found.items()}, {"Microsoft": 1, "PHP": 1, "Kubernetes": 0, "Apple": 0, "Google": 1, "Linux": 3})
+        self.assertIn(CFG["watch"][2]["feed"], [s["id"] for s in CFG["news"]])
 
     def test_untrusted_text_and_links(self):
         page, _ = self.run_build()

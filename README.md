@@ -1,6 +1,6 @@
 # Patch This First
 
-A static site that shows vulnerabilities being exploited now, new CVEs with CVSS ratings, and a searchable news archive. Government agencies, security companies and established press only. No ransomware leak sites, and no trackers that link to them. Python standard library, no dependencies, no server, no database.
+A static site that shows vulnerabilities being exploited now, new CVEs with CVSS ratings, and a searchable news archive. Government agencies, security companies, open source projects and established press only. No ransomware leak sites, and no trackers that link to them. Python standard library, no dependencies, no server, no database.
 
 ## Put it live
 
@@ -41,6 +41,15 @@ Needs Python 3.11 or later.
 - **Country filter** is where the source is based, set by `country` in `sources.toml`.
 - **General news feeds** (`cyber_only = true`) are filtered to stories that mention cyber security.
 - **Alerts:** subscribe to `/exploited.xml` in Teams, Slack or any RSS reader.
+
+## Phone alerts
+
+1. Install the ntfy app and subscribe to a topic with a long random name, 20 characters or more.
+2. In this repo: Settings > Secrets and variables > Actions > New repository secret. Name `NTFY_TOPIC`, value the topic name.
+3. Run the workflow. The first message says alerts are on.
+
+The topic name works like a password: anyone who has it can read your alerts and send fake ones. Never put it in a file here.
+Who you follow is under `[[watch]]` in `sources.toml`, which is public. A message that fails to send is tried again on the next run.
 
 ## Limits
 
