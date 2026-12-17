@@ -34,6 +34,7 @@ Needs Python 3.11 or later.
 - **Outages** fall back to the last good copy, with its time shown. If every source fails, nothing is published and the old site stays up.
 - **Newly linked to ransomware** compares each CISA list with the previous one. It starts working from the second run.
 - **CVE search** covers the whole CISA exploited list, every CVE from the last 3 days, and critical ones from the last 30. Exploited ones always come first.
+- **Fix links** go to the vendor's own page only. A link counts as official if NVD tagged it as the vendor's advisory, or if the vendor named in the CVE filed it on its own domain. Researcher blogs, exploit code and vulnerability databases are never used. No match means "No official fix page listed yet".
 - **News archive:** 12 months, built up from the day the site started. It lives in the build cache and is also published under `/news/`. If the cache is lost, the next build restores it from the live site. If it can't read either, it stops rather than publish an empty archive.
 - **Country filter** is where the source is based, set by `country` in `sources.toml`.
 - **General news feeds** (`cyber_only = true`) are filtered to stories that mention cyber security.
@@ -42,6 +43,6 @@ Needs Python 3.11 or later.
 ## Limits
 
 - GitHub can delay scheduled runs, and it pauses schedules in public repos after 60 days without repo activity. The page warns readers if it is over 12 hours old.
-- This is a news page, not a scanner. It does not know what you run.
+- This is a news page, not a scanner. It does not know what you run, and it does not test fixes.
 - News shows headlines, the short summary from each feed, and a link. Never full articles.
 - A news search with no results does not mean no attack happened. The page says so.

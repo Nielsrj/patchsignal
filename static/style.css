@@ -52,3 +52,4 @@ footer{background:var(--band);padding-block:2rem 2.5rem}footer h2{font-size:1.2r
 button{font:inherit;font-weight:600;color:var(--ink);background:var(--band);border:1px solid var(--soft);border-radius:4px;padding:.65rem 1rem;margin-block:.4rem 1.25rem;cursor:pointer}.note button{margin-bottom:0}
 nav [aria-current]{font-weight:700;text-decoration-thickness:3px}
 .jump{grid-column:1/-1;margin-top:1.4rem;max-width:34rem}.jump label{display:block;margin-bottom:.25rem}.jump div{display:flex;gap:.6rem}.jump button{margin:0;background:var(--ink);color:var(--page);border-color:var(--ink)}
+.vuln .fix{font-weight:600}.vuln .fix.none{font-weight:400;color:var(--soft)}

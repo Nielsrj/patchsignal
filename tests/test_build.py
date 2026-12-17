@@ -165,6 +165,7 @@ class Tests(unittest.TestCase):
         self.assertNotIn("Newly linked to ransomware", page)
         page, _ = self.run_build(now=NOW + timedelta(hours=2), ransom="Known")
         self.assertIn("Newly linked to ransomware", page)
+        self.assertIn("No official fix page listed yet", page)
         self.assertIn("now linked to ransomware", (self.out / "exploited.xml").read_text())
 
     def test_month_of_criticals_is_read_weekly_not_every_run(self):
@@ -173,6 +174,27 @@ class Tests(unittest.TestCase):
         self.assertEqual(calls, [])
         ids = [w["i"] for w in json.loads((self.out / "cves.json").read_text("utf-8"))]
         self.assertIn("CVE-2099-30001", ids); self.assertNotIn("CVE-2099-30002", ids)
+
+    def test_fix_links_are_official_only(self):
+        ms = "secure@microsoft.com"
+        def link(refs, filer=ms, vendor="Microsoft"):
+            return b.fix_link({"sourceIdentifier": filer, "affected": [{"source": filer, "affectedData": [{"vendor": vendor}]}],
+                               "references": [{"url": u, "source": s, "tags": t} for u, s, t in refs]})
+        msrc = "https://msrc.microsoft.com/update-guide/vulnerability/CVE-1"
+        # the vendor's tagged patch wins, whatever order the links come in
+        self.assertEqual(link([("https://blog.example/x", "x", ["Third Party Advisory"]), ("https://evil.example/poc", "x", ["Exploit"]),
+                               (msrc, ms, ["Patch", "Vendor Advisory"])]), [msrc, True])
+        self.assertEqual(link([(msrc, ms, [])]), [msrc, False])                                   # new, not tagged yet
+        self.assertIsNone(link([("https://msrc.microsoft.com.evil.example/x", ms, [])]))          # lookalike domain
+        self.assertIsNone(link([("https://github.com/someone/poc", "x", ["Exploit", "Patch"])]))
+        self.assertIsNone(link([("https://vuldb.com/?id.1", "cna@vuldb.com", ["Vendor Advisory"])], "cna@vuldb.com", "Tenda"))
+        self.assertIsNone(link([("https://rapid7.com/blog/x", "cve@rapid7.com", [])], "cve@rapid7.com", "Tenda"))   # researcher filed it
+        self.assertIsNone(link([(msrc, ms, ["Vendor Advisory", "Broken Link"])]))
+        self.assertIsNone(link([("javascript:alert(1)", ms, ["Vendor Advisory"]), ("http://microsoft.com/x", ms, ["Vendor Advisory"])]))
+        gh = "https://github.com/proj/app/security/advisories/GHSA-aaaa-bbbb-cccc"
+        self.assertEqual(link([(gh, "security-advisories@github.com", [])], "security-advisories@github.com", "proj"), [gh, False])
+        self.assertIsNone(link([("https://github.com/proj/app/issues/1", "security-advisories@github.com", [])], "security-advisories@github.com", "github"))
+        self.assertEqual(b.site_of("www.example.co.uk"), "example.co.uk")
 
     def test_nvd_paging(self):
         seen = []

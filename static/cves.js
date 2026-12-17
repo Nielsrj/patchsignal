@@ -33,6 +33,13 @@ function draw1(w, full) {
   if (w.a) meta.append(" ", el("span", `Confirmed exploited ${day(w.a)}`), " ", el("strong", w.r ? "Used in ransomware" : "Being exploited", "ransom"));
   // Show the whole description on a search, so you can see why it matched
   body.append(h, meta, el("p", full || w.x.length <= 260 ? w.x : w.x.slice(0, 260).replace(/\s\S*$/, "") + "…"));
+  const fix = el("p", "", w.f ? "fix" : "fix none");
+  if (w.f && w.f[0].startsWith("https://")) {
+    const link = el("a", new URL(w.f[0]).hostname.replace(/^www\./, ""));
+    link.href = w.f[0];
+    fix.append(w.f[1] ? "Official fix page: " : "Official advisory: ", link);
+  } else fix.textContent = "No official fix page listed yet";
+  body.append(fix);
   li.append(box, body);
   return li;
 }

@@ -18,6 +18,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
+from collections import Counter
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from pathlib import Path
@@ -102,6 +103,58 @@ def pick_score(metrics):
     return None, None
 
 
+# Sites that publish about other people's products. Never "official", however NVD tagged them.
+NOT_VENDORS = {"vuldb.com", "zerodayinitiative.com", "wordfence.com", "patchstack.com", "wpscan.com", "vulncheck.com",
+               "exploit-db.com", "packetstormsecurity.com", "packetstorm.news", "seclists.org", "securityfocus.com",
+               "securitytracker.com", "huntr.com", "huntr.dev", "hackerone.com", "medium.com", "openwall.com",
+               "cert.org", "cisa.gov", "us-cert.gov", "nist.gov", "cve.org", "mitre.org", "snyk.io"}
+# Projects whose official pages sit on a different domain from the address that files their CVEs
+OFFICIAL_HOSTS = {"git.kernel.org", "chromereleases.googleblog.com", "source.android.com"}
+GITHUB_ADVISORY = re.compile(r"/[^/]+/[^/]+/security/advisories/GHSA-[\w-]+/?$")
+
+
+def site_of(host):
+    """helpx.adobe.com -> adobe.com, www.example.co.uk -> example.co.uk"""
+    p = host.lower().strip(".").split(".")
+    return ".".join(p[-3:] if len(p) > 2 and len(p[-1]) == 2 and p[-2] in ("co", "com", "org", "net", "gov", "ac") else p[-2:])
+
+
+def fix_link(c):
+    """The vendor's own page about this CVE, or None. Returns [url, NVD tagged it as a patch].
+
+    Trusted if NVD tagged it as the vendor's advisory, or, for records NVD has not tagged,
+    if the vendor named in the record filed the link and it is on that vendor's own domain."""
+    filer = c.get("sourceIdentifier", "")
+    filer_site = site_of(filer.rsplit("@", 1)[1]) if "@" in filer else ""
+    plain_name = lambda t: re.sub(r"[^a-z0-9]", "", t.lower())
+    vendors = [plain_name(d.get("vendor", "")) for a in c.get("affected") or [] if a.get("source") == filer
+               for d in a.get("affectedData") or []]
+    brand = plain_name(filer_site.split(".")[0])
+    filed_by_vendor = bool(brand) and any(v and (brand in v or v in brand) for v in vendors)
+    best = None
+    for n, ref in enumerate(c.get("references") or []):
+        tags, url = set(ref.get("tags") or []), ref.get("url", "")
+        u = urllib.parse.urlsplit(url)
+        host = (u.hostname or "").lower()
+        if u.scheme != "https" or u.username or len(u.path) < 2 and not u.query or tags & {"Broken Link", "Not Applicable", "Exploit"}:
+            continue
+        if site_of(host) in NOT_VENDORS:
+            continue
+        own_page = (host in OFFICIAL_HOSTS or filed_by_vendor and site_of(host) == filer_site != "github.com"
+                    or host == "github.com" and filer == "security-advisories@github.com" and GITHUB_ADVISORY.match(u.path))
+        patch = "Patch" in tags
+        if "Vendor Advisory" in tags:
+            rank = 4 if patch else 3
+        elif own_page and ref.get("source") == filer:
+            rank = 2 if patch else 1
+        else:
+            continue
+        key = (rank, ref.get("source") == filer, -n)
+        if best is None or key > best[0]:
+            best = key, [url, patch]
+    return best[1] if best else None
+
+
 def parse_nvd(raw):
     doc = json.loads(raw)
     out = []
@@ -112,7 +165,7 @@ def parse_nvd(raw):
         score, ver = pick_score(c.get("metrics") or {})
         desc = next((d["value"] for d in c.get("descriptions", []) if d["lang"] == "en"), "")
         out.append({"id": c["id"], "published": c["published"], "score": score, "cvss": ver,
-                    "desc": " ".join(desc.split())})
+                    "desc": " ".join(desc.split()), "fix": fix_link(c)})
     return out, doc["totalResults"]
 
 
@@ -296,15 +349,15 @@ def update_archive(cfg, store, new, get):
 
 def load_criticals(cfg, store, new, get):
     """Critical CVEs from the last month. NVD's own severity filter misses vendor-supplied scores,
-    so read the whole month once a week, filter here, and add each run's new ones in between."""
+    so read the whole month once a day, filter here, and add each run's new ones in between."""
     now, iso = store.now, lambda d: d.strftime("%Y-%m-%dT%H:%M:%S.000")
     start = iso(now - timedelta(days=cfg["site"]["critical_days"]))
-    old, full = store.read("criticals"), store.read("criticals_full")
-    if old and full and full["at"] > (now - timedelta(days=7)).isoformat():
+    old, full = store.read("criticals"), store.read("month_read")
+    if old and full and full["at"] > (now - timedelta(hours=22)).isoformat():
         rows = old["data"] + new
     else:
         rows = fetch_nvd(cfg["nvd"]["url"], {"pubStartDate": start, "pubEndDate": iso(now)}, get) + new
-        store.write("criticals_full", True)
+        store.write("month_read", True)
     latest = {c["id"]: c for c in rows}
     return [c for c in latest.values() if severity(c["score"]) == "critical" and c["published"] >= start]
 
@@ -360,6 +413,14 @@ def nvd_link(cid):
     return f'<a href="https://nvd.nist.gov/vuln/detail/{esc(cid)}">{esc(cid)}</a>'
 
 
+def fix_html(fix):
+    if not fix:
+        return '<p class="fix none">No official fix page listed yet</p>'
+    host = urllib.parse.urlsplit(fix[0]).hostname.removeprefix("www.")
+    return (f'<p class="fix">{"Official fix page" if fix[1] else "Official advisory"}: '
+            f'<a href="{esc(fix[0])}">{esc(host)}</a></p>')
+
+
 def render_kev(v, scores):
     s = scores.get(v["id"], {})
     tag = '<strong class="ransom">Used in ransomware</strong>' if v["ransomware"] else ""
@@ -368,6 +429,7 @@ def render_kev(v, scores):
 <div><h3>{esc(v["title"] or v["vendor"] + " " + v["product"])}</h3>
 <p class="meta">{nvd_link(v["id"])} <span>Added {day(v["added"])}</span> {tag}</p>
 <p>{esc(v["desc"])}</p>
+{fix_html(s.get("fix"))}
 <details><summary>What CISA says to do</summary><p>{esc(v["action"])}</p>
 <p>US federal agencies have until {day(v["due"]) if v["due"] else "an unstated date"}. That deadline is not binding in the UK, but it shows how urgent CISA thinks this is.</p></details></div></li>"""
 
@@ -383,6 +445,8 @@ def cve_rows(data, cfg, now):
         v, c = kev.get(cid), known.get(cid, {})
         desc = " ".join(dict.fromkeys(d for d in (v and v["desc"], c.get("desc")) if d))
         row = {"i": cid, "x": desc[:800], "c": c.get("score"), "v": c.get("cvss"), "p": (c.get("published") or "")[:19]}
+        if c.get("fix"):
+            row["f"] = c["fix"]
         if v:
             row |= {"t": v["title"], "n": f'{v["vendor"]} {v["product"]}', "a": v["added"], "r": v["ransomware"]}
         rows.append(row)
@@ -404,7 +468,7 @@ def render_cve(w):
     if "a" in w:
         meta += f' <strong class="ransom">{"Used in ransomware" if w["r"] else "Being exploited"}</strong>'
     return (f'<li class="vuln">{score_box(w["c"], w["v"])}<div>{head}<p class="meta">{meta}</p>'
-            f'<p>{esc(d)}</p></div></li>')
+            f'<p>{esc(d)}</p>{fix_html(w.get("f"))}</div></li>')
 
 
 def render(cfg, data, status, now):
@@ -453,7 +517,8 @@ def render(cfg, data, status, now):
 <div id="none" class="note" hidden></div>
 <ul class="list" id="cves">{"".join(render_cve(w) for w in rows[:50])}</ul>
 <button type="button" id="more" hidden>Show more</button>
-<p class="lede">This page covers all {len(by_id):,} CVEs on CISA's exploited list, every CVE published in the last {site["cve_days"]} days, and critical ones from the last {site["critical_days"]} days. For anything else, <a href="https://nvd.nist.gov/vuln/search">search the NVD</a>.</p>"""
+<p class="lede">This page covers all {len(by_id):,} CVEs on CISA's exploited list, every CVE published in the last {site["cve_days"]} days, and critical ones from the last {site["critical_days"]} days. For anything else, <a href="https://nvd.nist.gov/vuln/search">search the NVD</a>.</p>
+<p class="lede">Fix links go to the vendor's own page about that CVE. Read it to find the update for your version. This site does not test fixes or know what you have installed.</p>"""
     if cves is None:
         cve_html = missing
     else:
@@ -535,7 +600,7 @@ def render(cfg, data, status, now):
 </body></html>"""
 
     front = f"""<div class="cols"><div>
-<section id="exploited"><h2>Exploited now</h2><p class="lede">On CISA's confirmed list. Fix these before anything else.</p>{kev_html}</section>
+<section id="exploited"><h2>Exploited now</h2><p class="lede">On CISA's confirmed list. Fix these before anything else. Fix links go to the vendor's own site.</p>{kev_html}</section>
 {flips_html}
 <section id="new"><h2>New CVEs</h2>{cve_html}</section></div>
 <section id="news"><h2>News</h2>
@@ -563,10 +628,12 @@ def write_archive(cfg, archive, out):
 def render_atom(cfg, data, recent, now):
     base = cfg["site"]["url"] or "https://example.invalid/"
     by_id = {v["id"]: v for v in data["kev"] or []}
-    entries = [(v["id"], "added", v["added"] + "T00:00:00+00:00", f'{v["id"]}: {v["title"]}', v["desc"])
+    fixes = {c["id"]: c["fix"] for c in data["scores"] if c.get("fix")}
+    more = lambda i: f" Vendor's page: {fixes[i][0]}" if i in fixes else ""
+    entries = [(v["id"], "added", v["added"] + "T00:00:00+00:00", f'{v["id"]}: {v["title"]}', v["desc"] + more(v["id"]))
                for v in recent]
     entries += [(f["id"], "ransomware", f["on"], f'{f["id"]} now linked to ransomware: {by_id[f["id"]]["title"]}',
-                 by_id[f["id"]]["desc"]) for f in data["flips"] if f["id"] in by_id]
+                 by_id[f["id"]]["desc"] + more(f["id"])) for f in data["flips"] if f["id"] in by_id]
     entries.sort(key=lambda e: e[2], reverse=True)
     body = "".join(
         f'<entry><id>urn:patch-this-first:{esc(i)}:{kind}</id><title>{esc(t)}</title><updated>{when}</updated>'
@@ -584,6 +651,11 @@ def build(cfg, cache, out, now, get=http_get):
     if not any(s["ok"] for s in store.status):
         raise SystemExit("Every source failed. Not publishing, so the last good site stays up.")
     page, full, news, rows, recent = render(cfg, data, store.status, now)
+    for label, group in (("recently exploited", [w for w in rows if w.get("a", "") >= (now - timedelta(days=cfg["site"]["kev_days"])).date().isoformat()]),
+                         ("all exploited", [w for w in rows if "a" in w]), ("everything else", [w for w in rows if "a" not in w])):
+        print(f"fix links, {label}: {sum('f' in w for w in group)} of {len(group)}")
+    hosts = Counter(urllib.parse.urlsplit(w["f"][0]).hostname for w in rows if "f" in w)
+    print("fix link hosts: " + ", ".join(f"{h} {n}" for h, n in hosts.most_common(60)))
     out = Path(out)
     shutil.rmtree(out, ignore_errors=True)
     shutil.copytree(ROOT / "static", out)
