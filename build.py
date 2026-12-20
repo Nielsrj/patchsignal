@@ -884,7 +884,7 @@ def render(cfg, data, status, now):
     def shell(title, here, h1, main, script="app.js", extra="", quick=""):
         current = ' aria-current="page"'
         nav = "".join(f'<a href="{u}"{current if u == here else ""}>{t}</a>' for u, t in (
-            ("./", "Home"), ("cves.html", "Search CVEs"), ("news.html", "Search news"), ("exploited.xml", "Alert feed")))
+            ("./", "Home"), ("cves.html", "Search CVEs"), ("news.html", "Search news"), ("api.html", "API"), ("exploited.xml", "Alert feed")))
         return f"""<!DOCTYPE html>
 <html lang="en-GB"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'self'">
@@ -934,7 +934,68 @@ def render(cfg, data, status, now):
     full = shell(f"Search CVEs, {name}", "cves.html", "Search CVEs", f"<section>{full_html}</section>", "cves.js")
     news = shell(f"Cyber news, {name}", "news.html", "Cyber news",
                  news_page, "news.js")
-    return page, full, news, rows, recent
+    api = shell(f"API, {name}", "api.html", "API for agents and scripts", api_page(cfg))
+    return page, full, news, rows, recent, api
+
+
+def api_page(cfg):
+    base = cfg["site"]["url"]
+    plats = ", ".join(f'<code>{platform_slug(h["name"])}</code>' for h in cfg["hub"])
+    feeds = "".join(f'<li><a href="feeds/{platform_slug(h["name"])}.xml">{esc(h["name"])}</a></li>' for h in cfg["hub"])
+    ex = lambda path: f'<pre><code>curl {esc(base)}{path}</code></pre>'
+    return f"""<section class="doc"><p class="lede">Everything on this site as plain JSON. No key, no sign-up, nothing to store.
+Files are rebuilt every hour, so read the <code>generated</code> time and poll no more than hourly.</p>
+<h2>Start here</h2>{ex("v1/index.json")}<p>Lists the endpoints, the platforms and how fresh each source is.</p>
+<h2>What changed in the last day</h2>{ex("v1/changes.json")}
+<p>New CVEs, and ones whose score, exploited status, fix link or connections changed. The cheapest way for an agent to keep up: one small file per run.</p>
+<h2>Exploited now</h2>{ex("v1/exploited.json")}<p>On CISA's confirmed list in the last {cfg["site"]["kev_days"]} days, with CISA's required action and deadline.</p>
+<h2>One CVE, with its fix</h2>{ex("v1/cve/CVE-2026-131524.json")}
+<p>Score, exploited status, the vendor's own fix page, affected products and packages, and how it connects to a platform. GitHub-only advisories use their GHSA id.</p>
+<h2>Close to a platform</h2>{ex("v1/near/kubernetes.json")}
+<p>Platforms: {plats}. Each CVE says how it connects, such as "Controls Kubernetes", with an official source. Use <code>"close": true</code> to skip loose ties.</p>
+<h2>Everything</h2>{ex("v1/cves.json")}<p>Every CVE the site covers, as above. Download once and search it yourself, for example against a list of what you run using <code>products</code> and <code>packages</code>.</p>
+<h2>Alert feeds</h2><p>Exploited and critical CVEs in products close to each platform. Add one to a feed reader, or have an agent check it.</p>
+<ul class="plain">{feeds}<li><a href="exploited.xml">Everything exploited</a></li></ul>
+<h2>Using it with an agent</h2><p>Point your agent at <a href="llms.txt">llms.txt</a>. It explains the data and a safe way to work through it.</p>
+<h2>Fair use</h2><p>Free for anyone. Please cache, and don't fetch more than once an hour. Fix links go to vendors' own pages; check them before acting.
+A connection shows how two products relate, not that a flaw reaches both. GitHub advisory data is
+<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>. This product uses the NVD API but is not endorsed or certified by the NVD.</p></section>"""
+
+
+def llms_txt(cfg):
+    base, name = cfg["site"]["url"], cfg["site"]["name"]
+    plats = ", ".join(platform_slug(h["name"]) for h in cfg["hub"])
+    return f"""# {name}
+
+> Early warning for vulnerabilities: what is being exploited, new CVEs with ratings, and links to each vendor's own fix.
+> Static JSON, rebuilt hourly. No key needed. Poll at most once an hour.
+
+## Endpoints
+- {base}v1/index.json: endpoints, platforms, source health and the generated time
+- {base}v1/changes.json: CVEs new or changed in the last 24 hours (score, exploited, fix link, connections)
+- {base}v1/exploited.json: confirmed exploited by CISA in the last {cfg["site"]["kev_days"]} days, with required action and deadline
+- {base}v1/cve/{{CVE-ID}}.json: one CVE. GitHub-only advisories use their GHSA id. 404 means this site doesn't cover it: check https://nvd.nist.gov/vuln/detail/{{CVE-ID}}
+- {base}v1/near/{{platform}}.json: CVEs in products tied to a platform. Platforms: {plats}
+- {base}v1/cves.json: everything, for searching locally
+
+## Fields that matter
+- exploited: not null means CISA has confirmed attacks. ransomware: true means it is used in ransomware. Treat both as most urgent.
+- fix.url: the vendor's own advisory or fix page. fix.type is advisory, fix_page or code_fix. null means no official page is known yet.
+- score and severity: CVSS. A null score means not yet rated, not safe.
+- products: vendor/product as filed in the CVE record, lower case with spaces as dashes. packages: ecosystem and name, such as "npm: vite".
+- connections: how a product relates to a platform, with an official source. close: false marks loose ties. A connection never means the flaw reaches the platform.
+
+## Suggested workflow for an agent
+1. Keep a list of what the user runs: vendor/product slugs, package names and platforms.
+2. Each run, fetch v1/changes.json and v1/exploited.json. Match on products, packages and connections, not on description wording.
+3. Rank: exploited with ransomware, then exploited, then critical, then high. Unscored is unknown, not low.
+4. For each match, give the fix.url and say which installed item matched. Never invent a fix, version number or workaround; if fix is null, say there is no official fix page yet and link the NVD entry.
+5. For anything you can't place, read v1/cve/{{id}}.json and then the vendor's page itself before recommending action.
+6. Changing systems is the user's decision. Recommend; don't apply fixes without their approval.
+
+## Docs
+- {base}api.html
+"""
 
 
 def write_archive(cfg, archive, out):
@@ -1043,12 +1104,154 @@ def send_alerts(cfg, store, data, topic, post=http_post):
     print(f"phone alerts: {sent} sent")
 
 
+# ---------- API: static JSON for agents and scripts, rebuilt with the site ----------
+
+FIX_KINDS = ("advisory", "fix_page", "code_fix")
+
+
+def platform_slug(name):
+    return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
+
+
+def api_products(data):
+    """Every vendor/product slug each CVE is filed against, so an agent can match its own inventory."""
+    out = {}
+    for c in data["criticals"] + data["scores"] + [c for g in data["updates"] for c in g] + (data["cves"] or []):
+        out.setdefault(c["id"], set()).update(c.get("on", []))
+    for v in data["kev"] or []:
+        out.setdefault(v["id"], set()).add(slug(v["vendor"], v["product"]))
+    for a in data["github"]:
+        out.setdefault(a["cve"] or a["id"], set()).update(a["on"])
+    return {k: sorted(v) for k, v in out.items()}
+
+
+def api_records(cfg, data, rows):
+    base = cfg["site"]["url"]
+    hubs = {h["name"]: h for h in cfg["hub"]}
+    kev = {v["id"]: v for v in data["kev"] or []}
+    products = api_products(data)
+    out = []
+    for w in rows:
+        v, fix = kev.get(w["i"]), w.get("f")
+        out.append({
+            "id": w["i"], "title": w.get("t"), "description": w["x"], "published": w["p"] or None,
+            "score": w["c"], "cvss_version": w["v"] or None, "severity": w.get("s") or severity(w["c"]),
+            "exploited": {"added": v["added"], "ransomware": v["ransomware"], "due": v["due"] or None,
+                          "action": v["action"] or None, "source": "CISA Known Exploited Vulnerabilities"} if v else None,
+            "fix": {"url": fix[0], "type": FIX_KINDS[fix[1]]} if fix else None,
+            "packages": w["g"][1] if "g" in w else [],
+            "github_advisory": f'https://github.com/advisories/{w["g"][0]}' if "g" in w else None,
+            "products": products.get(w["i"], []),
+            "connections": [{"platform": hub, "role": role, "role_text": hubs[hub][role], "product": name,
+                             "close": role not in hubs[hub]["loose"], **({"why": rest[0], "source": rest[1]} if rest else {})}
+                            for hub, role, name, *rest in w.get("k", [])],
+            "links": {"nvd": f'https://nvd.nist.gov/vuln/detail/{w["i"]}' if CVE_RE.fullmatch(w["i"]) else None,
+                      "page": f'{base}cves.html?q={w["i"]}'}})
+    return out
+
+
+def track_changes(store, records):
+    """What is new or changed since earlier runs. Nothing is reported on the very first run, so a fresh cache
+    doesn't flag every CVE as new."""
+    watch = lambda r: {"score": r["score"], "severity": r["severity"], "exploited": bool(r["exploited"]),
+                       "ransomware": bool(r["exploited"] and r["exploited"]["ransomware"]),
+                       "fix": r["fix"] and r["fix"]["url"], "connections": sorted(f'{c["platform"]}/{c["role"]}' for c in r["connections"])}
+    saved = store.read("api_seen")
+    seen, now = (saved["data"] if saved else {}), store.now.isoformat()
+    for r in records:
+        state = watch(r)
+        old = seen.get(r["id"])
+        if old is None:
+            seen[r["id"]] = {"state": state, "first": now if saved else "", "changed": now if saved else "", "what": ["new"] if saved else [], "last": now}
+        else:
+            what = [k for k in state if old["state"].get(k) != state[k]]
+            old.update({"last": now, "state": state})
+            if what:
+                old.update({"changed": now, "what": what})
+    keep = (store.now - timedelta(days=45)).isoformat()
+    seen = {k: e for k, e in seen.items() if e["last"] >= keep}
+    store.write("api_seen", seen)
+    return seen
+
+
+def render_platform_feed(cfg, hub, records, now):
+    """Exploited CVEs, and critical ones, in products closely tied to one platform."""
+    base = cfg["site"]["url"] or "https://example.invalid/"
+    since = (now - timedelta(days=cfg["site"]["critical_days"])).isoformat()[:10]
+    bar = ("critical", "high") if hub.get("every") else ("critical",)
+    entries = []
+    for r in records:
+        near = [c for c in r["connections"] if c["platform"] == hub["name"] and c["close"]]
+        if not near:
+            continue
+        how = f'{near[0]["role_text"]}: {near[0]["product"]}. '
+        link = r["fix"]["url"] if r["fix"] else r["links"]["nvd"] or r["github_advisory"]
+        score = f' ({r["score"]:.1f})' if r["score"] is not None else ""
+        name = r["title"] or (r["description"][:120].rsplit(" ", 1)[0] + "…" if len(r["description"]) > 120 else r["description"])
+        if r["exploited"] and r["exploited"]["added"] >= since:
+            what = "used in ransomware" if r["exploited"]["ransomware"] else "being exploited"
+            entries.append((r["exploited"]["added"] + "T00:00:00+00:00", f'{r["id"]}:exploited', f'{r["id"]}{score} {what}: {name}', how + r["description"], link))
+        elif r["severity"] in bar and r["published"] and r["published"][:10] >= since:
+            entries.append((r["published"][:19] + "+00:00", f'{r["id"]}:{r["severity"]}', f'{r["id"]}{score} {r["severity"]}: {name}', how + r["description"], link))
+    entries.sort(reverse=True)
+    body = "".join(f'<entry><id>urn:patch-this-first:{esc(platform_slug(hub["name"]))}:{esc(i)}</id><title>{esc(t)}</title>'
+                   f'<updated>{when}</updated><link href="{esc(l)}"/><summary>{esc(d)}</summary></entry>'
+                   for when, i, t, d, l in entries[:100])
+    return (f'<?xml version="1.0" encoding="utf-8"?><feed xmlns="http://www.w3.org/2005/Atom">'
+            f'<id>{esc(base)}feeds/{platform_slug(hub["name"])}.xml</id><title>{esc(cfg["site"]["name"])}: {esc(hub["name"])}</title>'
+            f'<author><name>{esc(cfg["site"]["name"])}</name></author><updated>{now.isoformat()}</updated>{body}</feed>')
+
+
+def write_api(cfg, store, data, rows, out, now):
+    records = api_records(cfg, data, rows)
+    seen = track_changes(store, records)
+    stamp_ = now.isoformat()
+    dump = lambda path, obj: (path.parent.mkdir(parents=True, exist_ok=True),
+                              path.write_text(json.dumps(obj, ensure_ascii=False, separators=(",", ":")), "utf-8"))
+    v1 = out / "v1"
+    dump(v1 / "cves.json", {"generated": stamp_, "count": len(records), "cves": records})
+    for r in records:
+        if CVE_RE.fullmatch(r["id"]) or GHSA_RE.fullmatch(r["id"]):
+            dump(v1 / "cve" / f'{r["id"]}.json', {"generated": stamp_, **r})
+    recent = (now - timedelta(days=cfg["site"]["kev_days"])).date().isoformat()
+    exploited = sorted((r for r in records if r["exploited"] and r["exploited"]["added"] >= recent),
+                       key=lambda r: (r["exploited"]["added"], r["score"] or 0), reverse=True)
+    dump(v1 / "exploited.json", {"generated": stamp_, "days": cfg["site"]["kev_days"], "count": len(exploited), "cves": exploited})
+    day_ago = (now - timedelta(hours=24)).isoformat()
+    changed = [{"change": "new" if seen[r["id"]]["what"] == ["new"] else "updated", "fields": seen[r["id"]]["what"],
+                "at": seen[r["id"]]["changed"], **r} for r in records if seen[r["id"]]["changed"] >= day_ago]
+    changed.sort(key=lambda r: r["at"], reverse=True)
+    dump(v1 / "changes.json", {"generated": stamp_, "since": day_ago, "count": len(changed), "cves": changed})
+    platforms = []
+    for h in cfg["hub"]:
+        ps = platform_slug(h["name"])
+        roles = {r: t for r, t in h.items() if r not in ("name", "loose", "every", "busy")}
+        near = [r for r in records if any(c["platform"] == h["name"] for c in r["connections"])]
+        dump(v1 / "near" / f"{ps}.json", {"generated": stamp_, "platform": h["name"], "roles": roles, "loose_roles": h["loose"],
+                                          "count": len(near), "cves": near})
+        (out / "feeds").mkdir(exist_ok=True)
+        (out / "feeds" / f"{ps}.xml").write_text(render_platform_feed(cfg, h, records, now), "utf-8")
+        platforms.append({"name": h["name"], "slug": ps, "roles": roles, "loose_roles": h["loose"],
+                          "near": f"v1/near/{ps}.json", "feed": f"feeds/{ps}.xml", "count": len(near)})
+    dump(v1 / "index.json", {
+        "name": cfg["site"]["name"], "api_version": 1, "generated": stamp_, "site": cfg["site"]["url"],
+        "docs": f'{cfg["site"]["url"]}api.html', "guide_for_agents": f'{cfg["site"]["url"]}llms.txt',
+        "counts": {"cves": len(records), "exploited_recent": len(exploited), "changed_24h": len(changed)},
+        "endpoints": {"all": "v1/cves.json", "one": "v1/cve/{id}.json", "exploited": "v1/exploited.json",
+                      "changes": "v1/changes.json", "near": "v1/near/{platform}.json", "exploited_feed": "exploited.xml"},
+        "platforms": platforms,
+        "sources": [{"name": s["name"], "ok": s["ok"], "copy_from": s["at"]} for s in store.status],
+        "terms": "Free, no key. Fix links go to the vendor's own pages. A connection says how two products relate, "
+                 "not that a flaw reaches both. GitHub advisory data is CC BY 4.0. NVD data is used but not endorsed by NVD."})
+    return records, platforms
+
+
 def build(cfg, cache, out, now, get=http_get):
     store = Store(cache, now)
     data = collect_all(cfg, store, get)
     if not any(s["ok"] for s in store.status):
         raise SystemExit("Every source failed. Not publishing, so the last good site stays up.")
-    page, full, news, rows, recent = render(cfg, data, store.status, now)
+    page, full, news, rows, recent, api = render(cfg, data, store.status, now)
     for label, group in (("recently exploited", [w for w in rows if w.get("a", "") >= (now - timedelta(days=cfg["site"]["kev_days"])).date().isoformat()]),
                          ("all exploited", [w for w in rows if "a" in w]), ("everything else", [w for w in rows if "a" not in w])):
         print(f"fix links, {label}: {sum('f' in w for w in group)} of {len(group)}")
@@ -1079,6 +1282,10 @@ def build(cfg, cache, out, now, get=http_get):
     (out / "cves.json").write_text(json.dumps(rows, ensure_ascii=False, separators=(",", ":")), "utf-8")
     (out / "cves.html").write_text(full, "utf-8")
     (out / "exploited.xml").write_text(render_atom(cfg, data, recent, now), "utf-8")
+    (out / "api.html").write_text(api, "utf-8")
+    (out / "llms.txt").write_text(llms_txt(cfg), "utf-8")
+    records, platforms = write_api(cfg, store, data, rows, out, now)
+    print(f"api: {len(records)} CVEs, " + ", ".join(f'{p["name"]} {p["count"]}' for p in platforms))
     # Only what find_alerts reads, for the separate alerts step
     since = (now - timedelta(days=7)).isoformat()[:10]
     store.write("alert_input", {"kev": data["kev"], "scores": data["scores"], "flips": data["flips"], "notices": data["notices"],

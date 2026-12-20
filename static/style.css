@@ -60,3 +60,6 @@ nav [aria-current]{font-weight:700;text-decoration-thickness:3px}
 .vuln .conn{color:var(--soft)}.conn strong{color:var(--ink);background:var(--band);padding-inline:.4rem}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .score.word b{overflow:visible}.conn{overflow-wrap:anywhere}
+.doc h2{margin-top:2.25rem}.doc p{max-width:68ch}
+pre{background:var(--band);padding:.75rem 1rem;white-space:pre-wrap;overflow-wrap:anywhere;margin:.5rem 0 .75rem;border-radius:4px}code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:.9em}
+.plain{list-style:disc;padding-left:1.25rem}.plain li{margin:.2rem 0}

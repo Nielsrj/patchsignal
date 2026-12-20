@@ -299,6 +299,42 @@ class Tests(unittest.TestCase):
         self.assertEqual(row["f"], fix)
         self.assertIn(f'href="{fix[0]}"', page.split('id="exploited"')[1].split('id="big"')[0].split('id="news"')[0])
 
+    def test_api(self):
+        self.run_build()
+        v1 = self.out / "v1"
+        index = json.loads((v1 / "index.json").read_text("utf-8"))
+        self.assertEqual([p["slug"] for p in index["platforms"]], ["kubernetes", "windows", "linux", "php", "chrome", "android"])
+        allc = json.loads((v1 / "cves.json").read_text("utf-8"))
+        self.assertEqual(allc["count"], len(json.loads((self.out / "cves.json").read_text("utf-8"))))
+        one = json.loads((v1 / "cve" / "CVE-2099-10001.json").read_text("utf-8"))
+        self.assertEqual((one["exploited"]["ransomware"], one["severity"], one["links"]["nvd"]),
+                         (True, "critical", "https://nvd.nist.gov/vuln/detail/CVE-2099-10001"))
+        gh = json.loads((v1 / "cve" / "GHSA-2222-3333-4444.json").read_text("utf-8"))
+        self.assertEqual(gh["fix"], {"url": "https://github.com/acme/thing/security/advisories/GHSA-2222-3333-4444", "type": "advisory"})
+        self.assertEqual((gh["packages"], gh["links"]["nvd"]), (["npm: @acme/thing"], None))
+        self.assertIn({"platform": "Kubernetes", "role": "controls", "role_text": "Controls Kubernetes", "product": "Argo CD", "close": True,
+                       "why": "Deploys to clusters, and has admin rights over its own by default.",
+                       "source": "https://argo-cd.readthedocs.io/en/stable/operator-manual/security/"}, gh["connections"])
+        self.assertFalse(list((v1 / "cve").glob("*<*")))                    # the hostile GHSA id never becomes a file name
+        near = json.loads((v1 / "near" / "kubernetes.json").read_text("utf-8"))
+        self.assertIn("GHSA-2222-3333-4444", [r["id"] for r in near["cves"]])
+        self.assertEqual([r["id"] for r in json.loads((v1 / "exploited.json").read_text("utf-8"))["cves"]], ["CVE-2099-10001", "CVE-2099-10002"])
+        for f in (self.out / "feeds").glob("*.xml"):
+            b.ET.fromstring(f.read_bytes())
+        self.assertIn("GHSA-2222-3333-4444", (self.out / "feeds" / "kubernetes.xml").read_text("utf-8"))
+        self.assertIn("v1/changes.json", (self.out / "llms.txt").read_text("utf-8"))
+        self.assertIn('<a href="api.html"', (self.out / "index.html").read_text("utf-8"))
+        self.assertIn("v1/near/kubernetes.json", (self.out / "api.html").read_text("utf-8"))
+
+    def test_api_changes(self):
+        self.run_build()
+        changes = lambda: {r["id"]: (r["change"], r["fields"]) for r in json.loads((self.out / "v1" / "changes.json").read_text("utf-8"))["cves"]}
+        self.assertEqual(changes(), {})                                     # a fresh cache flags nothing
+        self.run_build(now=NOW + timedelta(hours=2), ransom="Known")
+        self.assertEqual(changes()["CVE-2099-10003"], ("updated", ["ransomware"]))
+        self.run_build(now=NOW + timedelta(hours=30), ransom="Known")
+        self.assertNotIn("CVE-2099-10003", changes())                       # only the last 24 hours
+
     def test_github_cve_named_only_in_title(self):
         adv = lambda s: {"ghsa_id": "GHSA-2222-3333-4444", "severity": "high", "published_at": "2026-12-16T15:00:00Z", "summary": s}
         got = b.parse_advisories(json.dumps([adv("Microsoft Security Advisory CVE-2026-135352 - QUIC"), adv("Incomplete fix for CVE-2026-135352")]))
