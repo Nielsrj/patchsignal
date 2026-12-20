@@ -943,7 +943,15 @@ def api_page(cfg):
     plats = ", ".join(f'<code>{platform_slug(h["name"])}</code>' for h in cfg["hub"])
     feeds = "".join(f'<li><a href="feeds/{platform_slug(h["name"])}.xml">{esc(h["name"])}</a></li>' for h in cfg["hub"])
     ex = lambda path: f'<pre><code>curl {esc(base)}{path}</code></pre>'
-    return f"""<section class="doc"><p class="lede">Everything on this site as plain JSON. No key, no sign-up, nothing to store.
+    prompt = (f"Use Patch This First ({base}) to keep me ahead of security flaws in what I run. "
+              f"First read {base}llms.txt and follow its workflow. It needs no API key or sign-up. "
+              "Ask me what software, packages and platforms I run, then check what is being exploited "
+              "and what changed today, and give me the vendor's own fix link for anything that matches. "
+              "Recommend fixes; don't change anything without asking me.")
+    return f"""<section class="doc"><h2>Give it to your agent</h2>
+<p>Paste this into Claude or any other agent. There's nothing to sign up for.</p>
+<pre id="agent-prompt">{esc(prompt)}</pre><button type="button" class="copy" data-copy="agent-prompt" hidden>Copy prompt</button>
+<p class="lede">Everything on this site as plain JSON. No key, no sign-up, nothing to store.
 Files are rebuilt every hour, so read the <code>generated</code> time and poll no more than hourly.</p>
 <h2>Start here</h2>{ex("v1/index.json")}<p>Lists the endpoints, the platforms and how fresh each source is.</p>
 <h2>What changed in the last day</h2>{ex("v1/changes.json")}

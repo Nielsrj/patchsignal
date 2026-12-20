@@ -325,6 +325,7 @@ class Tests(unittest.TestCase):
         self.assertIn("v1/changes.json", (self.out / "llms.txt").read_text("utf-8"))
         self.assertIn('<a href="api.html"', (self.out / "index.html").read_text("utf-8"))
         self.assertIn("v1/near/kubernetes.json", (self.out / "api.html").read_text("utf-8"))
+        self.assertIn("llms.txt and follow its workflow", (self.out / "api.html").read_text("utf-8"))
 
     def test_api_changes(self):
         self.run_build()

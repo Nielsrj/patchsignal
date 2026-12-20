@@ -63,3 +63,5 @@ nav [aria-current]{font-weight:700;text-decoration-thickness:3px}
 .doc h2{margin-top:2.25rem}.doc p{max-width:68ch}
 pre{background:var(--band);padding:.75rem 1rem;white-space:pre-wrap;overflow-wrap:anywhere;margin:.5rem 0 .75rem;border-radius:4px}code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:.9em}
 .plain{list-style:disc;padding-left:1.25rem}.plain li{margin:.2rem 0}
+.copy{font:inherit;font-weight:700;padding:.55rem 1.1rem;border:2px solid var(--ink);background:var(--page);color:var(--ink);cursor:pointer}.copy:hover{background:var(--band)}
+#agent-prompt{font-family:inherit;font-size:1rem}
