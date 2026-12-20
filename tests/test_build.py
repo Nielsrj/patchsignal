@@ -20,7 +20,8 @@ def kev_doc(ransom="Unknown"):
         "dueDate": ago(days=days - 21).date().isoformat(), "knownRansomwareCampaignUse": r}
     return {"vulnerabilities": [
         row(10001, "Sample Gateway Command Injection Vulnerability", 1, "Known", "Sample entry. Lets an unauthenticated attacker run commands on the gateway."),
-        row(10002, "Sample Mail Server <script>alert(1)</script> Vulnerability", 4, "Unknown", "Sample entry. Lets an attacker read any mailbox."),
+        {**row(10002, "Sample Mail Server <script>alert(1)</script> Vulnerability", 4, "Unknown", "Sample entry. Lets an attacker read any mailbox."),
+         "notes": "https://web.archive.org/web/1/https://examplecorp.example/old ; https://support.examplecorp.example/advisory/42 ; BOD 26-04: https://www.cisa.gov/bod"},
         row(10003, "Sample Backup Agent Path Traversal Vulnerability", 90, ransom, "Sample entry. Lets an attacker read files outside the backup folder.")]}
 
 
@@ -521,7 +522,8 @@ class Tests(unittest.TestCase):
         self.assertIsNone(link([("https://github.com/EnisAksu/Argonis/security/advisories/GHSA-jcx9-5whf-v5hr", vc, [])], vc, "Tonec"))
         self.assertIsNone(link([("https://github.com/vulncheck-oss/advisories/security/advisories/GHSA-aaaa-bbbb-cccc", vc, [])], vc, "Tenda"))
         self.assertIsNone(link([("https://github.com/gopher-labs/x/security/advisories/GHSA-aaaa-bbbb-cccc", vc, [])], vc, "Go"))    # too short to match
-        self.assertEqual([b.same_name("zephyrprojectrtos", {"zephyr"}), b.same_name("app", {"apps"}), b.same_name("", {""})], [True, False, False])
+        self.assertEqual([b.same_name(*t) for t in (("zephyrprojectrtos", {"zephyr"}), ("n8nio", {"n8n"}), ("app", {"apps"}), ("appsecnotes", {"app"}),
+                                                    ("gopherresearch", {"go"}), ("", {""}))], [True, True, False, False, False, False])
 
     def test_eu_exploited_list(self):
         page, _ = self.run_build()
@@ -539,6 +541,8 @@ class Tests(unittest.TestCase):
                                             "source": "ENISA EU Known Exploited Vulnerabilities", "eu": {"added": "2026-12-14", "reported_by": ["the vendor"]}})
         self.assertEqual((one["score"], one["score_source"]), (8.6, "cisa"))
         self.assertEqual(one["fix"]["url"], "https://github.com/samplesoft/portal/security/advisories/GHSA-2222-3333-9999")    # not the researcher's
+        listed = json.loads((self.out / "v1" / "cve" / "CVE-2099-10002.json").read_text())["fix"]
+        self.assertEqual(listed, {"url": "https://support.examplecorp.example/advisory/42", "type": "advisory"})     # from CISA's notes, not the archived copy
         self.assertIn('title="CVSS 3.1, scored by CISA"', eu_only)
         self.assertIn("CVE-2099-10004: SampleSoft Portal (EU list)", (self.out / "exploited.xml").read_text())
         calls.clear()
@@ -560,6 +564,17 @@ class Tests(unittest.TestCase):
         self.assertEqual(b.merge_kev(cisa, None)[0]["lists"], ["CISA"])
         with self.assertRaises(ValueError):
             b.parse_eukev(json.dumps([{"cveID": "CVE-2099-1", "dateReported": "soon"}]))
+        listed = lambda links, vendor="Mitel", product="MiCollab": b.listed_fix({"vendor": vendor, "product": product, "links": links})
+        misa = "https://www.mitel.com/support/security-advisories/mitel-product-security-advisory-misa-2026-0015"
+        self.assertEqual(listed([misa, "https://www.cisa.gov/news-events/directives/bod-26-04"]), [misa, 0])
+        self.assertEqual(listed(["https://www.cisa.gov/x", misa + "."]), [misa, 0])
+        for bad in ("https://web.archive.org/web/2024/https://www.mitel.com/x", "https://euvd.enisa.europa.eu/vulnerability/CVE-2026-1",
+                    "https://patchstack.com/database/x", "https://github.com/mitel/micollab/commit/abc", "https://www.mitel.com/",
+                    "https://github.com/researcher/notes/security/advisories/GHSA-aaaa-bbbb-cccc", "https://mitel.com.evil.example/x"):
+            self.assertIsNone(listed([bad]), bad)
+        self.assertEqual(listed(["https://github.com/n8n-io/n8n/security/advisories/GHSA-aaaa-bbbb-cccc"], "n8n", "n8n")[1], 0)
+        cisa_eu = b.merge_kev([{**cisa[0], "links": [misa]}], [{**eu[0], "links": [misa.replace("2026", "2025")]}])[0]
+        self.assertEqual(b.listed_fix({**cisa_eu, "vendor": "Mitel", "product": "MiCollab"})[0], misa)      # CISA's link first
         self.assertEqual(b.kev_name({"title": "", "vendor": "Trellix", "product": "Trellix HX Console"}), "Trellix HX Console")
         self.assertEqual(b.pick_score({"cvssMetricV31": [{"source": "nvd@nist.gov", "type": "Primary", "cvssData": {"baseScore": 7.5}},
                                                          {"source": "psirt@x.example", "type": "Secondary", "cvssData": {"baseScore": 9.8}}]}), (7.5, "3.1", "nist"))

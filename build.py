@@ -104,13 +104,38 @@ def parse_kev(raw):
             "title": v.get("vulnerabilityName", ""), "desc": v.get("shortDescription", ""),
             "added": v["dateAdded"], "due": v.get("dueDate", ""),
             "action": v.get("requiredAction", ""),
-            "ransomware": v.get("knownRansomwareCampaignUse") == "Known"})
+            "ransomware": v.get("knownRansomwareCampaignUse") == "Known", "links": note_links(v.get("notes"))})
     if not out:
         raise ValueError("KEV catalogue came back empty")
     return out
 
 
 EU_ORIGINS = (("originSupplier", "the vendor"), ("originCNW", "EU CSIRTs"), ("originCTI", "threat intelligence teams"))
+
+
+def note_links(notes):
+    return re.findall(r'https://[^\s;,<>"\']+', str(notes or ""))[:6]
+
+
+def listed_fix(v):
+    """The vendor's page that CISA's or the EU's own entry points to, for exploited CVEs whose record names none.
+    CISA's notes usually start with the vendor's advisory. Only a page on a site named after the vendor or product
+    the list names counts, or the project's own GitHub advisory: no copies, distro pages or researchers' repos."""
+    names = {plain_name(v.get("vendor")), plain_name(v.get("product"))} - {""}
+    for url in v.get("links") or []:
+        u = safe_url(url.rstrip(".)"))
+        if not u or len(u.path) < 2 and not u.query:
+            continue
+        host = u.hostname.lower()
+        if site_of(host) in NOT_VENDORS:
+            continue
+        if host == "github.com":
+            if GITHUB_ADVISORY.match(u.path) and same_name(plain_name(u.path.split("/")[1]), names):
+                return [url.rstrip(".)"), 0]
+            continue
+        if host in OFFICIAL_HOSTS or same_name(plain_name(site_of(host).split(".")[0]), names):
+            return [url.rstrip(".)"), 2 if host == "git.kernel.org" else 0]
+    return None
 
 
 def parse_eukev(raw):
@@ -130,7 +155,7 @@ def parse_eukev(raw):
             "id": v["cveID"], "vendor": plain(v.get("vendorProject"), 80), "product": plain(v.get("product"), 120),
             "title": plain(v.get("vulnerabilityName"), 200), "desc": plain(v.get("shortDescription"), 500), "added": added,
             "ransomware": any(str(t).lower() == "ransomware" for t in v.get("exploitationType") or []),
-            "by": [who for key, who in EU_ORIGINS if v.get(key)]})
+            "by": [who for key, who in EU_ORIGINS if v.get(key)], "links": note_links(v.get("notes"))})
     if not out:
         raise ValueError("EU KEV came back empty")
     return out
@@ -147,11 +172,12 @@ def merge_kev(cisa, eu):
     for v in cisa:
         e = eu.pop(v["id"], None)
         out.append({**v, "lists": ["CISA"]} if not e else
-                   {**v, "lists": ["CISA", "EU"], "eu": e["added"], "eu_by": e["by"], "ransomware": v["ransomware"] or e["ransomware"]})
+                   {**v, "lists": ["CISA", "EU"], "eu": e["added"], "eu_by": e["by"], "ransomware": v["ransomware"] or e["ransomware"],
+                    "links": v.get("links", []) + e.get("links", [])})       # CISA's first: where they differ, CISA's has been right
     for e in eu.values():
         out.append({"id": e["id"], "vendor": e["vendor"], "product": e["product"], "title": e["title"], "desc": e["desc"],
                     "added": e["added"], "due": "", "action": "", "ransomware": e["ransomware"],
-                    "lists": ["EU"], "eu": e["added"], "eu_by": e["by"]})
+                    "lists": ["EU"], "eu": e["added"], "eu_by": e["by"], "links": e.get("links", [])})
     return out
 
 
@@ -190,7 +216,8 @@ def pick_score(metrics):
 NOT_VENDORS = {"vuldb.com", "zerodayinitiative.com", "wordfence.com", "patchstack.com", "wpscan.com", "vulncheck.com",
                "exploit-db.com", "packetstormsecurity.com", "packetstorm.news", "seclists.org", "securityfocus.com",
                "securitytracker.com", "huntr.com", "huntr.dev", "hackerone.com", "medium.com", "openwall.com",
-               "cert.org", "cisa.gov", "us-cert.gov", "nist.gov", "cve.org", "mitre.org", "snyk.io"}
+               "cert.org", "cisa.gov", "us-cert.gov", "nist.gov", "cve.org", "mitre.org", "snyk.io",
+               "archive.org", "europa.eu", "jvn.jp"}       # copies of pages, the EU's databases, Japan's CERT notes
 # Projects whose official pages sit on a different domain from the address that files their CVEs
 OFFICIAL_HOSTS = {"git.kernel.org", "chromereleases.googleblog.com", "source.android.com"}
 GITHUB_ADVISORY = re.compile(r"/[^/]+/[^/]+/security/advisories/GHSA-[\w-]+/?$")
@@ -206,9 +233,17 @@ def plain_name(t):
     return re.sub(r"[^a-z0-9]", "", (t or "").lower())
 
 
+ORG_SUFFIXES = {"io", "dev", "hq", "inc", "labs", "org", "project", "team", "group", "oss"}
+
+
 def same_name(a, names):
-    """'phpgroup' and 'php' are the same name; 'go' is too short to say so of 'gopherresearch'."""
-    return bool(a) and any(a == n or min(len(a), len(n)) >= 4 and (a in n or n in a) for n in names)
+    """'zephyrprojectrtos' and 'zephyr' are the same name, as are 'n8nio' and 'n8n'.
+    'go' is too short to say so of 'gopherresearch', and so is 'app' of 'appsecnotes'."""
+    def alike(x, y):
+        short, long_ = sorted((x, y), key=len)
+        return (x == y or len(short) >= 4 and short in long_
+                or len(short) == 3 and long_.startswith(short) and long_[3:] in ORG_SUFFIXES)
+    return bool(a) and any(n and alike(a, n) for n in names)
 
 
 def fix_link(c):
@@ -728,7 +763,9 @@ def collect_all(cfg, store, get=http_get):
         scores += store.collect("other_exploited", cfg["nvd"]["name"] + ", scores for other exploited CVEs",
                                 lambda: (load_other_exploited(cfg, store, others, get), "")) or []
     github = store.collect("github", cfg["github"]["name"], lambda: (fetch_github(cfg["github"], now, get), ""))
+    # Where the CVE record names no official page: the project's GitHub advisory, then the page the exploited list points to
     own_advisory = {a["cve"]: a["fix"] for a in github or [] if a["cve"] and a["fix"]}
+    own_advisory |= {v["id"]: f for v in kev or [] if v["id"] not in own_advisory and (f := listed_fix(v))}
     scores = [c if c.get("fix") or c["id"] not in own_advisory else {**c, "fix": own_advisory[c["id"]]} for c in scores]
     notices = []
     for src in cfg["notices"]:
