@@ -6,20 +6,20 @@ It only uses government agencies, security companies, open source projects and e
 
 ## What's on the site
 
-- **Exploited now:** vulnerabilities that CISA has confirmed are being exploited, with ransomware-linked ones first.
+- **Exploited now:** vulnerabilities that CISA or the EU has confirmed are being exploited, with ransomware-linked ones first. The EU's list comes from ENISA and the EU's national CSIRTs. It is smaller than CISA's, but it lists some flaws CISA doesn't, and some sooner.
 - **Newly linked to ransomware:** older entries that CISA has changed to "used in ransomware" without announcing it.
-- **Fixes coming soon:** security fixes a vendor has announced in advance. Each one shows when it is due, then links the release once it is out. They stay for 7 days after the due date.
+- **Fixes coming soon:** security fixes a vendor has announced in advance. Each one shows when it is due, then links the release and the CVEs it fixed once they are out. Released fixes stay for 14 days, the time Cyber Essentials allows to install critical and high-risk updates. The CVEs are the ones the vendor itself filed against its own product around the release, so the list is exact rather than guessed.
 - **Big updates:** 20 or more CVEs on one vendor page, such as a Chrome release, shown as one entry for 7 days.
 - **New CVEs:** critical or exploited CVEs from the last 24 hours.
-- **Search CVEs:** CISA's whole exploited list, every CVE from the last 3 days, critical ones from the last 30 days, and GitHub's critical and high advisories for open source packages from the last 30 days. Exploited ones always come first.
+- **Search CVEs:** CISA's and the EU's whole exploited lists, every CVE from the last 3 days, critical ones from the last 30 days, and GitHub's critical and high advisories for open source packages from the last 30 days. Exploited ones always come first.
 - **Search news:** headlines from the last 12 months, filtered by country or type of source. Searches run in your browser and are never sent anywhere.
 - **Alert feed:** subscribe to [`/exploited.xml`](https://patchthisfirst.co.uk/exploited.xml) in Teams, Slack or any RSS reader to hear about newly exploited vulnerabilities.
 
 ## How to read it
 
-- **Ratings** are CVSS scores: 9 to 10 critical, 7 to 8.9 high, 4 to 6.9 medium, below 4 low. They measure how bad a flaw could be, not how likely you are to be hit. CVSS 3.1 is preferred so scores compare like for like, then 4.0, 3.0 and 2.0. The NVD's own score is used before the vendor's.
+- **Ratings** are CVSS scores: 9 to 10 critical, 7 to 8.9 high, 4 to 6.9 medium, below 4 low. They measure how bad a flaw could be, not how likely you are to be hit. CVSS 3.1 is preferred so scores compare like for like, then 4.0, 3.0 and 2.0. NIST's own score is used before anyone else's, but since April 2026 NIST scores only some new CVEs. Most scores now come from the organisation that published the CVE, usually the vendor, or from CISA. Point at a score to see whose it is; the API's `score_source` says the same.
 - **Not scored** means unknown, not safe. Unscored CVEs are always counted and shown.
-- **Fix links** only go to the vendor's own page. That means a page the NVD tagged as the vendor's advisory, or one the vendor itself filed on its own domain. Researcher blogs, exploit code and vulnerability databases are never used. If there is no match, it says "No official fix page listed yet".
+- **Fix links** only go to the vendor's own page. That means a page the NVD tagged as the vendor's advisory, one the vendor itself filed on its own domain, or the security advisory published in the affected project's own GitHub repository. The repository's owner has to match a vendor or product named in the CVE record, because researchers can publish advisories about other people's products in their own repositories. Researcher blogs, exploit code and vulnerability databases are never used. If there is no match, it says "No official fix page listed yet".
 - **Connected to** shows when a CVE's product is tied to Kubernetes, Windows, Linux, PHP, Chrome or Android, and how. Each connection comes from an official source and is matched on the products named in the CVE record. It does not mean the flaw reaches that platform. The connections are listed by hand, so some will be missing.
 - **Country** in the news filter means where the source is based, not where the incident happened.
 - **Outages:** if a source can't be reached, the site shows the last good copy and says how old it is. The page warns you if it hasn't refreshed for over 12 hours.
@@ -28,9 +28,9 @@ It only uses government agencies, security companies, open source projects and e
 
 - This is a news page, not a scanner. It doesn't know what you run, and it doesn't test fixes.
 - News shows headlines, the short summary from each feed, and a link to the publisher. Never full articles.
-- CISA's due dates are for US federal agencies. They aren't binding in the UK, but they show how urgent CISA thinks a flaw is.
+- The EU's list has no deadlines or required actions. CISA's due dates are for US federal agencies. They aren't binding in the UK, but they show how urgent CISA thinks a flaw is.
 - For anything older or less severe than what's listed here, [search the NVD](https://nvd.nist.gov/vuln/search).
 
 ## Credits
 
-This product uses the NVD API but is not endorsed or certified by the NVD. Package advisories come from the [GitHub Advisory Database](https://github.com/advisories), used under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Headlines link to their publishers. This site is independent of every organisation listed.
+This product uses the NVD API but is not endorsed or certified by the NVD. The EU's exploited list is [ENISA's](https://github.com/enisaeu/CNW/tree/main/eukev), reproduced with credit. Package advisories come from the [GitHub Advisory Database](https://github.com/advisories), used under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Headlines link to their publishers. This site is independent of every organisation listed.

@@ -7,6 +7,7 @@ sys.path.insert(0, str(ROOT))
 import build as b
 
 NOW = datetime(2026, 12, 16, 16, 0, tzinfo=timezone.utc)
+b.time.sleep = lambda s: None       # offline, so there are no rate limits to wait for
 CFG = b.load_config()
 ago = lambda **k: NOW - timedelta(**k)
 
@@ -21,6 +22,35 @@ def kev_doc(ransom="Unknown"):
         row(10001, "Sample Gateway Command Injection Vulnerability", 1, "Known", "Sample entry. Lets an unauthenticated attacker run commands on the gateway."),
         row(10002, "Sample Mail Server <script>alert(1)</script> Vulnerability", 4, "Unknown", "Sample entry. Lets an attacker read any mailbox."),
         row(10003, "Sample Backup Agent Path Traversal Vulnerability", 90, ransom, "Sample entry. Lets an attacker read files outside the backup folder.")]}
+
+
+def eukev_doc():
+    e = lambda cid, days, origin, kind="unknown": {"cveID": cid, "euvdID": "EUVD-2099-1", "vendorProject": "SampleSoft", "product": "SampleSoft Portal",
+        "dateReported": ago(days=days).strftime("%Y/%m/%d"), "shortDescription": "Sample EU entry. Lets an attacker take over the <b>portal</b>.",
+        "exploitationType": [kind], origin: True if origin == "originSupplier" else ["CNW"]}
+    return [e("CVE-2099-10004", 2, "originSupplier"), e("CVE-2099-10001", 3, "originCNW"),
+            {"cveID": "CVE-bad", "dateReported": "2026/12/01"}, {"cveID": "CVE-2099-10006", "dateReported": "not a date"}]
+
+
+def eu_only_nvd():
+    """What NVD has for the CVE only the EU lists: scored by CISA, with the project's own GitHub advisory."""
+    filer = "disclosure@vulncheck.example"
+    return {"totalResults": 1, "vulnerabilities": [{"cve": {"id": "CVE-2099-10004", "sourceIdentifier": filer, "published": "2026-12-10T09:00:00.000",
+        "vulnStatus": "Deferred", "descriptions": [{"lang": "en", "value": "Sample portal flaw."}],
+        "affected": [{"source": filer, "affectedData": [{"vendor": "samplesoft", "product": "portal"}]}],
+        "metrics": {"cvssMetricV31": [{"source": "134c704f-9b21-4f2e-91b3-4a467353bcc0", "type": "Secondary", "cvssData": {"baseScore": 8.6}}]},
+        "references": [{"url": "https://github.com/researcher/notes/security/advisories/GHSA-2222-3333-8888", "source": filer},
+                       {"url": "https://github.com/samplesoft/portal/security/advisories/GHSA-2222-3333-9999", "source": filer}]}}]}
+
+
+def php_cve():
+    """A CVE the PHP project filed an hour after its release, scored only by PHP, linking only its GitHub advisory."""
+    filer = "security@php.net"
+    return {"cve": {"id": "CVE-2099-40001", "sourceIdentifier": filer, "published": "2026-12-17T15:22:23.507", "vulnStatus": "Awaiting Analysis",
+        "descriptions": [{"lang": "en", "value": "Sample shell escaping flaw in PHP."}],
+        "affected": [{"source": filer, "affectedData": [{"vendor": "PHP Group", "product": "PHP"}]}],
+        "metrics": {"cvssMetricV40": [{"source": filer, "type": "Secondary", "cvssData": {"baseScore": 9.2}}]},
+        "references": [{"url": "https://github.com/php/php-src/security/advisories/GHSA-2222-3333-7777", "source": filer}]}}
 
 
 def nvd_doc(rows):
@@ -59,12 +89,20 @@ def php(done=False):
 calls = []
 
 
-def fake_get(fail=(), ransom="Unknown", published=None, done=False, big=0):
+def fake_get(fail=(), ransom="Unknown", published=None, done=False, big=0, php_filed=False):
     def get(url, headers=None):
         if any(f in url for f in fail):
             raise OSError("down")
         if url == CFG["kev"]["url"]:
             return json.dumps(kev_doc(ransom)).encode()
+        if url == CFG["eukev"]["url"]:
+            return json.dumps(eukev_doc()).encode()
+        if url.startswith(CFG["nvd"]["url"] + "?cveId="):
+            calls.append(url)
+            return json.dumps(eu_only_nvd() if url.endswith("CVE-2099-10004") else {"totalResults": 0, "vulnerabilities": []}).encode()
+        if url.startswith(CFG["nvd"]["url"]) and "sourceIdentifier=security%40php.net" in url:
+            calls.append(url)
+            return json.dumps({"totalResults": int(php_filed), "vulnerabilities": [php_cve()] if php_filed else []}).encode()
         if url.startswith(CFG["nvd"]["url"]):
             if "hasKev" in url:
                 return json.dumps(nvd_doc([(10001, 9.8, "Primary", "d"), (10002, 7.5, "Primary", "d")])).encode()
@@ -149,13 +187,13 @@ class Tests(unittest.TestCase):
     def test_happy_path(self):
         page, st = self.run_build()
         self.assertTrue(all(s["ok"] for s in st))
-        self.assertIn("2 vulnerabilities confirmed as exploited in the last 7 days", page)
+        self.assertIn("3 vulnerabilities confirmed as exploited in the last 7 days", page)      # one only on the EU list
         self.assertIn(">9.8<", page); self.assertIn("10 of the 60 CVEs from the last 3 days have no score yet", page)
         rows = json.loads((self.out / "cves.json").read_text("utf-8"))
         ids = [w["i"] for w in rows]
         self.assertEqual(len(ids), len(set(ids)))
-        # 60 new, 3 on the exploited list (one added 90 days ago), 1 older critical
-        self.assertEqual(len(ids), 66)      # two of them GitHub advisories with no CVE
+        # 60 new, 3 on CISA's list (one added 90 days ago), 1 only on the EU's, 1 older critical
+        self.assertEqual(len(ids), 67)      # two of them GitHub advisories with no CVE
         self.assertIn("CVE-2099-10003", ids); self.assertIn("CVE-2099-30001", ids)
         self.assertEqual(ids[0], "CVE-2099-10001")    # recent and used in ransomware
         for f in ("index.html", "cves.html", "news.html"):
@@ -172,7 +210,25 @@ class Tests(unittest.TestCase):
         self.assertIn("That time has passed", page)
         page, _ = self.run_build(now=NOW + timedelta(hours=23), done=True)
         self.assertIn("Fixes just released", page); self.assertIn(">PHP 8.5.99</a>", page); self.assertNotIn("PHP 8.5.98", page)
-        page, _ = self.run_build(now=NOW + timedelta(days=9), done=True)
+        self.assertIn("No CVE numbers found for this release yet.", page)
+        page, _ = self.run_build(now=NOW + timedelta(hours=25), done=True, php_filed=True)
+        self.assertIn('Fixes <a href="https://nvd.nist.gov/vuln/detail/CVE-2099-40001">CVE-2099-40001</a>, rated 9.2 critical. '
+                      '<a href="cves.html?ids=CVE-2099-40001">Details and fix link</a>', page)
+        self.assertIn("stay here for 14 days, the time Cyber Essentials allows", page)
+        asked = [c for c in calls if "sourceIdentifier" in c][-1]
+        self.assertIn("pubStartDate=2026-12-16T10%3A30%3A14.000", asked)     # from the notice, not just the last few days
+        # gone from NVD's recent list, still listed with its release, and still searchable
+        page, _ = self.run_build(now=NOW + timedelta(days=13), done=True)
+        self.assertIn("CVE-2099-40001</a>, rated 9.2 critical", page)
+        row = next(w for w in json.loads((self.out / "cves.json").read_text()) if w["i"] == "CVE-2099-40001")
+        self.assertEqual((row["f"], row["b"]), (["https://github.com/php/php-src/security/advisories/GHSA-2222-3333-7777", 0], "publisher"))
+        notes = json.loads((self.out / "v1" / "notices.json").read_text())
+        self.assertEqual((notes["days_after_release"], notes["notices"][0]["cves"]), (14, ["CVE-2099-40001"]))
+        self.assertEqual(notes["notices"][0]["released"][0]["at"], "2026-12-17T14:05:00+00:00")
+        calls.clear()
+        self.run_build(now=NOW + timedelta(days=6), done=True)
+        self.assertEqual([c for c in calls if "sourceIdentifier" in c], [])   # stops asking a day after the window closes
+        page, _ = self.run_build(now=NOW + timedelta(days=15), done=True)       # 14 days after the release
         self.assertNotIn('id="soon"', page); self.assertNotIn('href="#soon"', page)
 
     def test_big_update_is_one_entry_for_a_week(self):
@@ -318,7 +374,9 @@ class Tests(unittest.TestCase):
         self.assertFalse(list((v1 / "cve").glob("*<*")))                    # the hostile GHSA id never becomes a file name
         near = json.loads((v1 / "near" / "kubernetes.json").read_text("utf-8"))
         self.assertIn("GHSA-2222-3333-4444", [r["id"] for r in near["cves"]])
-        self.assertEqual([r["id"] for r in json.loads((v1 / "exploited.json").read_text("utf-8"))["cves"]], ["CVE-2099-10001", "CVE-2099-10002"])
+        self.assertEqual([r["id"] for r in json.loads((v1 / "exploited.json").read_text("utf-8"))["cves"]], ["CVE-2099-10001", "CVE-2099-10004", "CVE-2099-10002"])
+        self.assertEqual(index["endpoints"]["notices"], "v1/notices.json")
+        self.assertIn("v1/notices.json", (self.out / "llms.txt").read_text("utf-8"))
         for f in (self.out / "feeds").glob("*.xml"):
             b.ET.fromstring(f.read_bytes())
         self.assertIn("GHSA-2222-3333-4444", (self.out / "feeds" / "kubernetes.xml").read_text("utf-8"))
@@ -455,6 +513,56 @@ class Tests(unittest.TestCase):
         k = "https://git.kernel.org/stable/c/abc"
         self.assertEqual(link([(k, "kernel", [])], "kernel", "Linux"), [k, 2])
         self.assertEqual(b.site_of("www.example.co.uk"), "example.co.uk")
+        # a project's own GitHub advisory counts, whoever filed the CVE; a researcher's repo about someone else's product doesn't
+        php = "https://github.com/php/php-src/security/advisories/GHSA-8w5p-3fr7-83xp"
+        self.assertEqual(link([(php, "security@php.net", [])], "security@php.net", "PHP Group"), [php, 0])
+        vc, n8n = "disclosure@vulncheck.com", "https://github.com/n8n-io/n8n/security/advisories/GHSA-aaaa-bbbb-cccc"
+        self.assertEqual(link([(n8n, vc, [])], vc, "n8n-io"), [n8n, 0])
+        self.assertIsNone(link([("https://github.com/EnisAksu/Argonis/security/advisories/GHSA-jcx9-5whf-v5hr", vc, [])], vc, "Tonec"))
+        self.assertIsNone(link([("https://github.com/vulncheck-oss/advisories/security/advisories/GHSA-aaaa-bbbb-cccc", vc, [])], vc, "Tenda"))
+        self.assertIsNone(link([("https://github.com/gopher-labs/x/security/advisories/GHSA-aaaa-bbbb-cccc", vc, [])], vc, "Go"))    # too short to match
+        self.assertEqual([b.same_name("zephyrprojectrtos", {"zephyr"}), b.same_name("app", {"apps"}), b.same_name("", {""})], [True, False, False])
+
+    def test_eu_exploited_list(self):
+        page, _ = self.run_build()
+        item = lambda cid: next(i for i in page.split('id="exploited"')[1].split('<li class="vuln">') if cid in i).split("</li>")[0]
+        eu_only = item("CVE-2099-10004")
+        self.assertIn("On the EU list 14 Dec", eu_only); self.assertIn("reported by the vendor. CISA has not listed it", eu_only)
+        self.assertIn("<h3>SampleSoft Portal</h3>", page)
+        self.assertIn("Also on the EU list", item("CVE-2099-10001")); self.assertNotIn("EU list", item("CVE-2099-10002"))
+        self.assertIn("On CISA's or the EU's confirmed list", page); self.assertIn("ENISA's</a>, reproduced with credit", page)
+        self.assertNotIn("<b>portal</b>", page)
+        rows = {w["i"]: w for w in json.loads((self.out / "cves.json").read_text())}
+        self.assertEqual((rows["CVE-2099-10004"]["l"], rows["CVE-2099-10001"]["l"], "l" in rows["CVE-2099-10002"]), (["EU"], ["CISA", "EU"], False))
+        one = json.loads((self.out / "v1" / "cve" / "CVE-2099-10004.json").read_text())
+        self.assertEqual(one["exploited"], {"added": "2026-12-14", "ransomware": False, "due": None, "action": None, "lists": ["EU"],
+                                            "source": "ENISA EU Known Exploited Vulnerabilities", "eu": {"added": "2026-12-14", "reported_by": ["the vendor"]}})
+        self.assertEqual((one["score"], one["score_source"]), (8.6, "cisa"))
+        self.assertEqual(one["fix"]["url"], "https://github.com/samplesoft/portal/security/advisories/GHSA-2222-3333-9999")    # not the researcher's
+        self.assertIn('title="CVSS 3.1, scored by CISA"', eu_only)
+        self.assertIn("CVE-2099-10004: SampleSoft Portal (EU list)", (self.out / "exploited.xml").read_text())
+        calls.clear()
+        self.run_build(now=NOW + timedelta(hours=2))
+        self.assertEqual([c for c in calls if "cveId" in c], [])            # read once a day, not every run
+        self.run_build(now=NOW + timedelta(hours=23))
+        # the CVE only the EU lists, and a CISA one that NVD's own exploited flag has not caught up with
+        self.assertEqual(sorted(c.rsplit("=", 1)[1] for c in calls if "cveId" in c), ["CVE-2099-10003", "CVE-2099-10004"])
+        # the EU list being down costs its entries, never CISA's
+        page, st = self.run_build(now=NOW + timedelta(hours=24), fail=("eukev",))
+        self.assertIn("1 source could not be reached: ENISA", page); self.assertIn("CVE-2099-10004", page)       # last good copy
+
+    def test_merging_exploited_lists(self):
+        cisa = [{"id": "CVE-2099-1", "vendor": "V", "product": "P", "title": "T", "desc": "", "added": "2026-12-10", "due": "2026-12-13", "action": "a", "ransomware": False}]
+        eu = [{"id": "CVE-2099-1", "added": "2026-12-01", "ransomware": True, "by": ["EU CSIRTs"]}]
+        both = b.merge_kev(cisa, eu)[0]
+        self.assertEqual((both["added"], both["eu"], both["ransomware"], both["lists"], both["due"]), ("2026-12-10", "2026-12-01", True, ["CISA", "EU"], "2026-12-13"))
+        self.assertIsNone(b.merge_kev(None, eu))                            # never a short list passed off as the whole
+        self.assertEqual(b.merge_kev(cisa, None)[0]["lists"], ["CISA"])
+        with self.assertRaises(ValueError):
+            b.parse_eukev(json.dumps([{"cveID": "CVE-2099-1", "dateReported": "soon"}]))
+        self.assertEqual(b.kev_name({"title": "", "vendor": "Trellix", "product": "Trellix HX Console"}), "Trellix HX Console")
+        self.assertEqual(b.pick_score({"cvssMetricV31": [{"source": "nvd@nist.gov", "type": "Primary", "cvssData": {"baseScore": 7.5}},
+                                                         {"source": "psirt@x.example", "type": "Secondary", "cvssData": {"baseScore": 9.8}}]}), (7.5, "3.1", "nist"))
 
     def test_nvd_paging(self):
         seen = []

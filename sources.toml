@@ -16,7 +16,8 @@ front_news_per_source = 3                 # keeps one busy source from filling t
 archive_days = 365                        # how far back the news page can search
 front_page_cves = 30                      # the rest are on cves.html
 
-notice_days = 7                           # how long an announced fix stays up after its due date
+notice_days = 14                          # how long an announced fix stays up after its release (or due date, if no release is seen):
+                                          # the 14 days Cyber Essentials allows to install critical and high-risk updates
 update_days = 7                           # how long a big update stays on the home page
 update_min = 20                           # CVEs sharing one vendor page before they count as a big update
 late_hours = 6                            # warn that a news site is down once its copy is this old
@@ -24,6 +25,13 @@ late_hours = 6                            # warn that a news site is down once i
 [kev]
 name = "CISA Known Exploited Vulnerabilities"
 url = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
+
+# The EU's list: exploitation confirmed in attacks on organisations in the EU, reported by national CSIRTs,
+# vendors and threat intelligence teams. ENISA publishes it on GitHub; reuse is allowed with credit.
+# Smaller than CISA's, but it lists some flaws CISA doesn't, and some sooner.
+[eukev]
+name = "ENISA EU Known Exploited Vulnerabilities"
+url = "https://raw.githubusercontent.com/enisaeu/CNW/main/eukev/eukev.json"
 
 [nvd]
 name = "NIST National Vulnerability Database"
@@ -45,6 +53,10 @@ vendor = "PHP"
 url = "https://www.php.net/feed.atom"
 link_hosts = ["php.net"]
 category = "security"
+# CVEs the vendor files (filer is its address in CVE records) against these products, published from the
+# notice until 3 days after the release, are the ones that release fixed
+filer = "security@php.net"
+products = ["php-group/php", "php/php"]
 
 # ---- Government ----
 [[news]]

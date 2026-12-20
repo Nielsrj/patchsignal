@@ -110,6 +110,58 @@ def parse_kev(raw):
     return out
 
 
+EU_ORIGINS = (("originSupplier", "the vendor"), ("originCNW", "EU CSIRTs"), ("originCTI", "threat intelligence teams"))
+
+
+def parse_eukev(raw):
+    """ENISA's EU list. It has no deadline or required action, unlike CISA's."""
+    rows = json.loads(raw)
+    if not isinstance(rows, list):
+        raise ValueError("EU KEV is not a list")
+    out = []
+    for v in rows:
+        try:
+            added = datetime.strptime(str(v.get("dateReported", "")).replace("/", "-"), "%Y-%m-%d").date().isoformat()
+        except ValueError:
+            continue
+        if not CVE_RE.fullmatch(v.get("cveID") or ""):
+            continue
+        out.append({
+            "id": v["cveID"], "vendor": plain(v.get("vendorProject"), 80), "product": plain(v.get("product"), 120),
+            "title": plain(v.get("vulnerabilityName"), 200), "desc": plain(v.get("shortDescription"), 500), "added": added,
+            "ransomware": any(str(t).lower() == "ransomware" for t in v.get("exploitationType") or []),
+            "by": [who for key, who in EU_ORIGINS if v.get(key)]})
+    if not out:
+        raise ValueError("EU KEV came back empty")
+    return out
+
+
+def merge_kev(cisa, eu):
+    """One exploited list from CISA's and the EU's. Where both list a CVE, CISA's entry is kept, as it has the
+    deadline and required action, with the EU's date beside it. None if CISA's list is missing altogether,
+    so an outage is never shown as a short list."""
+    if cisa is None:
+        return None
+    eu = {v["id"]: v for v in eu or []}
+    out = []
+    for v in cisa:
+        e = eu.pop(v["id"], None)
+        out.append({**v, "lists": ["CISA"]} if not e else
+                   {**v, "lists": ["CISA", "EU"], "eu": e["added"], "eu_by": e["by"], "ransomware": v["ransomware"] or e["ransomware"]})
+    for e in eu.values():
+        out.append({"id": e["id"], "vendor": e["vendor"], "product": e["product"], "title": e["title"], "desc": e["desc"],
+                    "added": e["added"], "due": "", "action": "", "ransomware": e["ransomware"],
+                    "lists": ["EU"], "eu": e["added"], "eu_by": e["by"]})
+    return out
+
+
+def kev_name(v):
+    """CISA names every entry; the EU's rarely have a name, so use the product."""
+    if v["title"]:
+        return v["title"]
+    return v["product"] if v["product"].lower().startswith(v["vendor"].lower()) else f'{v["vendor"]} {v["product"]}'.strip()
+
+
 def severity(score):
     if score is None:
         return "unscored"
@@ -117,14 +169,21 @@ def severity(score):
             else "medium" if score >= 4 else "low" if score > 0 else "none")
 
 
+# Who a score in an NVD record comes from. Anyone else is the CVE's publisher, usually the vendor.
+SCORERS = {"nvd@nist.gov": "nist", "134c704f-9b21-4f2e-91b3-4a467353bcc0": "cisa"}
+SCORED_BY = {"nist": "NIST", "cisa": "CISA", "publisher": "the organisation that published the CVE", "github": "GitHub"}
+
+
 def pick_score(metrics):
-    """Prefer CVSS 3.1 so scores compare like for like; NVD's own score over the vendor's."""
+    """Prefer CVSS 3.1 so scores compare like for like; NIST's own score over the vendor's.
+    Returns the score, its CVSS version and who gave it: nist, cisa or publisher.
+    Since April 2026 NIST scores only some new CVEs, so most scores are the publisher's or CISA's."""
     for key, ver in (("cvssMetricV31", "3.1"), ("cvssMetricV40", "4.0"),
                      ("cvssMetricV30", "3.0"), ("cvssMetricV2", "2.0")):
         found = sorted(metrics.get(key) or [], key=lambda m: m.get("type") != "Primary")
         if found:
-            return float(found[0]["cvssData"]["baseScore"]), ver
-    return None, None
+            return float(found[0]["cvssData"]["baseScore"]), ver, SCORERS.get(found[0].get("source"), "publisher")
+    return None, None, None
 
 
 # Sites that publish about other people's products. Never "official", however NVD tagged them.
@@ -143,19 +202,37 @@ def site_of(host):
     return ".".join(p[-3:] if len(p) > 2 and len(p[-1]) == 2 and p[-2] in ("co", "com", "org", "net", "gov", "ac") else p[-2:])
 
 
+def plain_name(t):
+    return re.sub(r"[^a-z0-9]", "", (t or "").lower())
+
+
+def same_name(a, names):
+    """'phpgroup' and 'php' are the same name; 'go' is too short to say so of 'gopherresearch'."""
+    return bool(a) and any(a == n or min(len(a), len(n)) >= 4 and (a in n or n in a) for n in names)
+
+
 def fix_link(c):
     """The vendor's own page about this CVE, or None.
     Returns [url, kind]: 0 advisory, 1 NVD tagged it as a patch, 2 a code change that may not name the CVE.
 
     Trusted if NVD tagged it as the vendor's advisory, or, for records NVD has not tagged,
-    if the vendor named in the record filed the link and it is on that vendor's own domain."""
+    if the vendor named in the record filed the link and it is on that vendor's own domain,
+    or if it is the security advisory published in the affected project's own GitHub repository.
+    Since April 2026 NVD tags only a minority of new CVEs, so the last two do most of the work."""
     filer = c.get("sourceIdentifier", "")
     filer_site = site_of(filer.rsplit("@", 1)[1]) if "@" in filer else ""
-    plain_name = lambda t: re.sub(r"[^a-z0-9]", "", t.lower())
     vendors = [plain_name(d.get("vendor", "")) for a in c.get("affected") or [] if a.get("source") == filer
                for d in a.get("affectedData") or []]
     brand = plain_name(filer_site.split(".")[0])
     filed_by_vendor = bool(brand) and any(v and (brand in v or v in brand) for v in vendors)
+    # Every vendor and product the record names, from the filer, other contributors and NVD's own analysis.
+    # A researcher can publish an advisory in their own repo about someone else's product, so the repo's
+    # owner has to be one of these names before its advisory counts as the project's own.
+    named = {plain_name(d.get(k)) for a in c.get("affected") or [] for d in a.get("affectedData") or [] for k in ("vendor", "product")}
+    named |= {plain_name(p) for s in affected_products(c) for p in s.split("/")}
+    named -= {"", "na", "unknown", "unspecified", "github"}
+    if filed_by_vendor:
+        named.add(brand)
     best = None
     for n, ref in enumerate(c.get("references") or []):
         tags, url = set(ref.get("tags") or []), ref.get("url", "")
@@ -168,12 +245,13 @@ def fix_link(c):
         # anyone can have a GitHub repo, so only a project's own published security advisory counts
         if host == "github.com" and not GITHUB_ADVISORY.match(u.path):
             continue
-        own_page = (host in OFFICIAL_HOSTS or filed_by_vendor and site_of(host) == filer_site != "github.com"
-                    or host == "github.com" and filer == "security-advisories@github.com" and GITHUB_ADVISORY.match(u.path))
+        own_page = host in OFFICIAL_HOSTS or filed_by_vendor and site_of(host) == filer_site != "github.com"
+        # only advisories get this far on github.com; one in the project's own repo is official whoever cited it
+        own_repo = host == "github.com" and (filer == "security-advisories@github.com" or same_name(plain_name(u.path.split("/")[1]), named))
         patch = "Patch" in tags
         if "Vendor Advisory" in tags:
             rank = 4 if patch else 3
-        elif own_page and ref.get("source") == filer:
+        elif own_repo or own_page and ref.get("source") == filer:
             rank = 2 if patch else 1
         else:
             continue
@@ -231,12 +309,12 @@ def parse_nvd(raw):
         c = item["cve"]
         if c.get("vulnStatus") == "Rejected" or not CVE_RE.fullmatch(c["id"]):
             continue
-        score, ver = pick_score(c.get("metrics") or {})
+        score, ver, scorer = pick_score(c.get("metrics") or {})
         desc = next((d["value"] for d in c.get("descriptions", []) if d["lang"] == "en"), "")
         made = next((d for a in c.get("affected") or [] if a.get("source") == c.get("sourceIdentifier")
                      for d in a.get("affectedData") or []), {})
         out.append({"id": c["id"], "by": [known(made.get("vendor")), known(made.get("product"))], "published": c["published"], "score": score, "cvss": ver,
-                    "desc": " ".join(desc.split()), "fix": fix_link(c), "on": affected_products(c)})
+                    "sb": scorer, "desc": " ".join(desc.split()), "fix": fix_link(c), "on": affected_products(c)})
     return out, doc["totalResults"]
 
 
@@ -254,6 +332,32 @@ def fetch_nvd(base, params, get):
         if start >= total:
             return rows
         time.sleep(1 if key else 7)
+
+
+def fetch_nvd_ids(base, ids, get):
+    """One CVE at a time, within NVD's rate limit: 50 requests in 30 seconds with a key, 5 without."""
+    key = os.environ.get("NVD_API_KEY")
+    headers = {"apiKey": key} if key else {}
+    rows = []
+    for n, cid in enumerate(ids):
+        if n:
+            time.sleep(0.7 if key else 6.5)
+        rows += parse_nvd(get(f"{base}?{urllib.parse.urlencode({'cveId': cid})}", headers))[0]
+    return rows
+
+
+def load_other_exploited(cfg, store, ids, get):
+    """NVD records for exploited CVEs that NVD's own KEV flag misses: those only the EU lists, and CISA
+    additions NVD has not caught up with. Each is re-read daily, at most 60 a run."""
+    saved = (store.read("other_exploited_seen") or {"data": {}})["data"]
+    stale = (store.now - timedelta(hours=22)).isoformat()
+    need = sorted((i for i in ids if i not in saved or saved[i]["at"] < stale), key=lambda i: saved.get(i, {}).get("at", ""))[:60]
+    got = {c["id"]: c for c in fetch_nvd_ids(cfg["nvd"]["url"], need, get)}
+    for i in need:      # remember a miss too, so a CVE NVD doesn't have is asked for daily, not every run
+        saved[i] = {"at": store.now.isoformat(), "c": got.get(i)}
+    saved = {i: saved[i] for i in ids if i in saved}
+    store.write("other_exploited_seen", saved)
+    return [e["c"] for e in saved.values() if e["c"]]
 
 
 GHSA_RE = re.compile(r"GHSA(-[23456789cfghjmpqrvwx]{4}){3}")
@@ -442,16 +546,44 @@ def parse_notices(raw, src, now, days):
                 timed, until = bool(m[4]), m[5]
             except ValueError:      # "31 February" or "25:00": treat as undated rather than lose the whole feed
                 pass
-        if (due or n["d"]) < now - timedelta(days=days):
+        # anything the vendor calls a security release, from the notice until a few days after its date
+        done = [r for r in entries if n["d"] <= r["d"] <= (due or n["d"]) + timedelta(days=3)
+                and re.search(r"\breleased\b", r["t"], re.I) and "security release" in r["x"].lower()]
+        # stays up for `days` after the release, or after the due date if no release has been seen
+        if max([due or n["d"]] + [r["d"] for r in done]) < now - timedelta(days=days):
             continue
         rated = re.search(r"highest severity is (critical|high|medium|moderate|low)\b", n["x"], re.I)
-        # anything the vendor calls a security release after the notice went out
-        done = [{"t": re.sub(r"\s+Released!?$", "", r["t"]), "l": r["l"]} for r in entries
-                if r["d"] >= n["d"] and re.search(r"\breleased\b", r["t"], re.I) and "security release" in r["x"].lower()]
         out.append({"vendor": src["vendor"], "t": n["t"], "x": plain(n["x"], 280), "l": n["l"], "d": n["d"].isoformat(),
-                    "due": due and due.isoformat(), "timed": timed, "until": until,
-                    "rated": rated and rated[1].lower(), "done": done})
+                    "due": due and due.isoformat(), "timed": timed, "until": until, "rated": rated and rated[1].lower(),
+                    "done": [{"t": re.sub(r"\s+Released!?$", "", r["t"]), "l": r["l"], "d": r["d"].isoformat()} for r in done]})
     return out
+
+
+def notice_cves(cfg, store, src, found, pool, get):
+    """The CVEs each released fix dealt with: filed by the vendor against its own products, published from the
+    notice until 3 days after the release. NVD is asked for exactly those until a day after that window closes;
+    what we already hold covers any gap. Kept while the notice shows, as most drop off the new-CVE list sooner."""
+    key = "notice_cves_" + src["id"]
+    saved = (store.read(key) or {"data": {}})["data"]
+    kept, products = {}, set(src.get("products", []))
+    iso = lambda d: d.strftime("%Y-%m-%dT%H:%M:%S.000")
+    for n in found:
+        have = saved.get(n["l"], {})
+        out = [datetime.fromisoformat(d["d"]) for d in n["done"] if d.get("d")]
+        if out and products:
+            start, end = datetime.fromisoformat(n["d"]), max(out) + timedelta(days=3)
+            filed = []
+            if src.get("filer") and store.now <= end + timedelta(days=1):
+                try:
+                    filed = fetch_nvd(cfg["nvd"]["url"], {"pubStartDate": iso(start), "pubEndDate": iso(min(end, store.now)),
+                                                          "sourceIdentifier": src["filer"]}, get)
+                except Exception as e:     # the release still shows, with what we already hold
+                    print(f"FAIL  CVEs for {src['vendor']}'s release: {type(e).__name__}: {e}", file=sys.stderr)
+            have |= {c["id"]: c for c in pool + filed if n["d"][:19] <= c["published"][:19] <= end.isoformat()[:19]
+                     and products & set(c.get("on", []))}
+        kept[n["l"]] = have
+    store.write(key, kept)
+    return [{**n, "cves": sorted(kept[n["l"]].values(), key=lambda c: (-(c["score"] or 0), c["id"]))} for n in found]
 
 
 # ---------- collecting, with a fallback to the last good copy ----------
@@ -550,12 +682,12 @@ def load_criticals(cfg, store, new, get):
     so read the whole month once a day, filter here, and add each run's new ones in between."""
     now, iso = store.now, lambda d: d.strftime("%Y-%m-%dT%H:%M:%S.000")
     start = iso(now - timedelta(days=cfg["site"]["critical_days"]))
-    old, full = store.read("criticals"), store.read("month_read_4")
+    old, full = store.read("criticals"), store.read("month_read_5")
     if old and full and full["at"] > (now - timedelta(hours=22)).isoformat():
         rows = old["data"] + new
     else:
         rows = fetch_nvd(cfg["nvd"]["url"], {"pubStartDate": start, "pubEndDate": iso(now)}, get) + new
-        store.write("month_read_4", True)
+        store.write("month_read_5", True)
     latest = {c["id"]: c for c in rows}
     return [c for c in latest.values() if c["published"] >= start
             and (severity(c["score"]) == "critical" or keep_month(cfg, c))]
@@ -577,8 +709,10 @@ def track_updates(cfg, store, cves):
 def collect_all(cfg, store, get=http_get):
     now, site = store.now, cfg["site"]
     old_kev = store.read("kev")
-    kev = store.collect("kev", cfg["kev"]["name"], lambda: (parse_kev(get(cfg["kev"]["url"])), ""))
-    flips = track_ransomware(store, old_kev and old_kev["data"], kev) if kev else []
+    cisa = store.collect("kev", cfg["kev"]["name"], lambda: (parse_kev(get(cfg["kev"]["url"])), ""))
+    flips = track_ransomware(store, old_kev and old_kev["data"], cisa) if cisa else []
+    eu = store.collect("eukev", cfg["eukev"]["name"], lambda: (parse_eukev(get(cfg["eukev"]["url"])), ""))
+    kev = merge_kev(cisa, eu)
 
     iso = lambda d: d.strftime("%Y-%m-%dT%H:%M:%S.000")
     window = {"pubStartDate": iso(now - timedelta(days=site["cve_days"])), "pubEndDate": iso(now)}
@@ -587,14 +721,20 @@ def collect_all(cfg, store, get=http_get):
     criticals = store.collect("criticals", cfg["nvd"]["name"] + ", older critical CVEs",
                               lambda: (load_criticals(cfg, store, cves or [], get), ""))
     scores = store.collect("kev_scores", cfg["nvd"]["name"] + ", scores for exploited CVEs",
-                           lambda: (fetch_nvd(cfg["nvd"]["url"], {}, get), ""))
+                           lambda: (fetch_nvd(cfg["nvd"]["url"], {}, get), "")) or []
+    flagged = {c["id"] for c in scores}
+    others = [v["id"] for v in kev or [] if v["id"] not in flagged]
+    if others:
+        scores += store.collect("other_exploited", cfg["nvd"]["name"] + ", scores for other exploited CVEs",
+                                lambda: (load_other_exploited(cfg, store, others, get), "")) or []
     github = store.collect("github", cfg["github"]["name"], lambda: (fetch_github(cfg["github"], now, get), ""))
     own_advisory = {a["cve"]: a["fix"] for a in github or [] if a["cve"] and a["fix"]}
-    scores = [c if c.get("fix") or c["id"] not in own_advisory else {**c, "fix": own_advisory[c["id"]]} for c in scores or []]
+    scores = [c if c.get("fix") or c["id"] not in own_advisory else {**c, "fix": own_advisory[c["id"]]} for c in scores]
     notices = []
     for src in cfg["notices"]:
-        notices += store.collect("notice_" + src["id"], src["name"],
-                                 lambda src=src: (parse_notices(get(src["url"]), src, now, site["notice_days"]), "")) or []
+        found = store.collect("notice_" + src["id"], src["name"],
+                              lambda src=src: (parse_notices(get(src["url"]), src, now, site["notice_days"]), "")) or []
+        notices += notice_cves(cfg, store, src, found, (cves or []) + (criticals or []), get)
     new = []
     for src in cfg["news"]:
         def load(src=src):
@@ -621,13 +761,14 @@ def plural(n, one, many=None):
     return f"{n:,} {one if n == 1 else many or one + 's'}"
 
 
-def score_box(score, ver, rated=None):
+def score_box(score, ver, rated=None, by=None):
     sev = severity(score)
     if score is None and rated:      # GitHub rates some advisories in words without a score
-        return f'<p class="score word {rated}"><b>Rated</b><span>{rated.capitalize()}</span></p>'
+        return f'<p class="score word {rated}" title="Rated by GitHub"><b>Rated</b><span>{rated.capitalize()}</span></p>'
     if score is None:
         return '<p class="score unscored"><b>?</b><span>Not scored</span></p>'
-    return (f'<p class="score {sev}" title="CVSS {esc(ver)}"><b>{score:.1f}</b>'
+    who = f", scored by {SCORED_BY[by]}" if by in SCORED_BY else ""
+    return (f'<p class="score {sev}" title="CVSS {esc(ver)}{who}"><b>{score:.1f}</b>'
             f'<span>{sev.capitalize()}</span></p>')
 
 
@@ -663,14 +804,23 @@ def link_html(cfg, found):
 def render_kev(v, scores, cfg):
     s = scores.get(v["id"], {})
     tag = '<strong class="ransom">Used in ransomware</strong>' if v["ransomware"] else ""
+    lists = v.get("lists", ["CISA"])
+    when = f'<span>{"Added" if "CISA" in lists else "On the EU list"} {day(v["added"])}</span>' + (" <span>Also on the EU list</span>" if len(lists) > 1 else "")
+    if "CISA" in lists:
+        what = (f'<details><summary>What CISA says to do</summary><p>{esc(v["action"])}</p>'
+                f'<p>US federal agencies have until {day(v["due"]) if v["due"] else "an unstated date"}. That deadline is not binding in the UK, '
+                'but it shows how urgent CISA thinks this is.</p></details>')
+    else:
+        who = " and ".join(v.get("eu_by") or []) or "its members"
+        what = (f'<details><summary>Who confirmed it</summary><p>ENISA, the EU cyber security agency, lists it as exploited in attacks on '
+                f'organisations in the EU, reported by {esc(who)}. CISA has not listed it, so there is no US deadline.</p></details>')
     return f"""<li class="vuln">
-{score_box(s.get("score"), s.get("cvss"))}
-<div><h3>{esc(v["title"] or v["vendor"] + " " + v["product"])}</h3>
-<p class="meta">{nvd_link(v["id"])} <span>Added {day(v["added"])}</span> {tag}</p>
+{score_box(s.get("score"), s.get("cvss"), by=s.get("sb"))}
+<div><h3>{esc(kev_name(v))}</h3>
+<p class="meta">{nvd_link(v["id"])} {when} {tag}</p>
 <p>{esc(v["desc"])}</p>
 {fix_html(s.get("fix"))}{link_html(cfg, connections(cfg, [slug(v["vendor"], v["product"]), *s.get("on", [])]))}
-<details><summary>What CISA says to do</summary><p>{esc(v["action"])}</p>
-<p>US federal agencies have until {day(v["due"]) if v["due"] else "an unstated date"}. That deadline is not binding in the UK, but it shows how urgent CISA thinks this is.</p></details></div></li>"""
+{what}</div></li>"""
 
 
 def render_notice(n, now):
@@ -686,6 +836,20 @@ def render_notice(n, now):
         state = '<strong class="ransom">No date given</strong>'
     rated = {"moderate": "medium"}.get(n["rated"], n["rated"])
     done = ("<p>Released so far: " + ", ".join(f'<a href="{esc(d["l"])}">{esc(d["t"])}</a>' for d in n["done"]) + "</p>") if out else ""
+    cves = n.get("cves", [])
+    if out and cves:
+        worst, ranks = cves[0], Counter(severity(c["score"]) for c in cves)
+        scored = lambda c: f', rated {c["score"]:.1f} {severity(c["score"])}' if c["score"] is not None else ", not scored yet"
+        q = urllib.parse.urlencode({"ids": ",".join(c["id"] for c in cves)})
+        if len(cves) == 1:
+            done += f'<p>Fixes {nvd_link(worst["id"])}{scored(worst)}. <a href="cves.html?{esc(q)}">Details and fix link</a></p>'
+        else:
+            mix = " and ".join(f"{ranks[r]:,} {r}" for r in ("critical", "high") if ranks[r])
+            done += (f'<p>Fixes {len(cves):,} CVEs{f", {mix}" if mix else ""}. The worst is {nvd_link(worst["id"])}{scored(worst)}. '
+                     f'<a href="cves.html?{esc(q)}">See all {len(cves):,}, with fix links</a></p>')
+    elif out:
+        searched = max((datetime.fromisoformat(d["d"]) for d in n["done"] if d.get("d")), default=now) + timedelta(days=3) < now
+        done += f"<p>No CVE numbers found for this release{'' if searched else ' yet'}.</p>"
     host = (urllib.parse.urlsplit(n["l"]).hostname or "").removeprefix("www.")
     return (f'<li class="vuln"><p class="score word {rated or "unscored"}"><b>{"Out" if out else "Soon"}</b>'
             f'<span>{rated.capitalize() if rated else "Not rated"}</span></p><div><h3>{esc(n["vendor"])}: {esc(n["t"])}</h3>'
@@ -717,7 +881,8 @@ def render_update(g, kev_ids):
 def cve_rows(data, cfg, now):
     """Everything the CVE page can search: all of CISA's exploited list, every new CVE, older criticals."""
     kev = {v["id"]: v for v in data["kev"] or []}
-    known = {c["id"]: c for c in data["criticals"] + data["scores"] + [c for g in data["updates"] for c in g] + (data["cves"] or [])}
+    noticed = [c for n in data["notices"] for c in n.get("cves", [])]
+    known = {c["id"]: c for c in noticed + data["criticals"] + data["scores"] + [c for g in data["updates"] for c in g] + (data["cves"] or [])}
     new = {c["id"] for c in data["cves"] or []}
     github = {}
     for a in data["github"]:
@@ -725,24 +890,28 @@ def cve_rows(data, cfg, now):
         first["pkg"] = list(dict.fromkeys(first["pkg"] + a["pkg"]))
     recent = (now - timedelta(days=cfg["site"]["kev_days"])).date().isoformat()
     rows = []
-    for cid in {*kev, *new, *(c["id"] for c in data["criticals"]), *(c["id"] for g in data["updates"] for c in g), *github}:
+    for cid in {*kev, *new, *(c["id"] for c in data["criticals"]), *(c["id"] for g in data["updates"] for c in g), *github, *(c["id"] for c in noticed)}:
         v, g = kev.get(cid), github.get(cid)
         c = known.get(cid) or g or {}
         desc = " ".join(dict.fromkeys(d for d in (v and v["desc"], c.get("desc")) if d))
         row = {"i": cid, "x": desc[:800], "c": c.get("score"), "v": c.get("cvss"), "p": (c.get("published") or "")[:19]}
+        if row["c"] is not None:
+            row["b"] = "github" if c is g else c.get("sb")
         if fix := c.get("fix") or (g and g["fix"]):
             row["f"] = fix
         if g:
             row["g"] = [g["id"], g["pkg"]]
             if row["c"] is None:
-                row |= {"c": g["score"], "v": g["cvss"]} if g["score"] else {"s": g["sev"]}
+                row |= {"c": g["score"], "v": g["cvss"], "b": "github"} if g["score"] else {"s": g["sev"]}
             if cid not in known:
                 row["u"] = g["id"]       # not in what we read from NVD, so the name links to GitHub
         near = connections(cfg, ([slug(v["vendor"], v["product"])] if v else []) + c.get("on", []) + (g["on"] if g else []))
         if near:
             row["k"] = near
         if v:
-            row |= {"t": v["title"], "n": f'{v["vendor"]} {v["product"]}', "a": v["added"], "r": v["ransomware"]}
+            row |= {"t": kev_name(v), "n": f'{v["vendor"]} {v["product"]}', "a": v["added"], "r": v["ransomware"]}
+            if "EU" in v.get("lists", []):
+                row["l"] = v["lists"]
         rows.append(row)
     score = lambda w: {"critical": 9, "high": 7}.get(w.get("s"), -1) if w["c"] is None else w["c"]
 
@@ -761,7 +930,7 @@ def render_cve(w, cfg):
     meta = (nvd_link(w["i"]) + " " if w.get("t") else "") + (f'<span>Published {day(w["p"])} {w["p"][:4]}</span>' if w["p"] else "")
     if "a" in w:
         meta += f' <strong class="ransom">{"Used in ransomware" if w["r"] else "Being exploited"}</strong>'
-    return (f'<li class="vuln">{score_box(w["c"], w["v"], w.get("s"))}<div>{head}<p class="meta">{meta}</p>'
+    return (f'<li class="vuln">{score_box(w["c"], w["v"], w.get("s"), w.get("b"))}<div>{head}<p class="meta">{meta}</p>'
             f'<p>{esc(d)}</p>{fix_html(w.get("f"))}{package_html(w)}{link_html(cfg, w.get("k", []))}</div></li>')
 
 
@@ -790,7 +959,7 @@ def render(cfg, data, status, now):
         headline = (f"{plural(n, 'vulnerability', 'vulnerabilities')} confirmed as exploited in the last 7 days"
                     if n else "No new vulnerabilities confirmed as exploited in the last 7 days")
         kev_html = ('<ul class="list">' + "\n".join(render_kev(v, scores, cfg) for v in recent) + "</ul>" if recent
-                    else f'<p class="empty">CISA has added nothing in the last {site["kev_days"]} days.</p>')
+                    else f'<p class="empty">Neither CISA nor the EU has listed anything new in the last {site["kev_days"]} days.</p>')
 
     flips_html = ""
     by_id = {v["id"]: v for v in kev or []}
@@ -815,7 +984,7 @@ def render(cfg, data, status, now):
 <div id="none" class="note" hidden></div>
 <ul class="list" id="cves">{"".join(render_cve(w, cfg) for w in rows[:50])}</ul>
 <button type="button" id="more" hidden>Show more</button>
-<p class="lede">This page covers all {len(by_id):,} CVEs on CISA's exploited list, every CVE published in the last {site["cve_days"]} days, critical ones from the last {site["critical_days"]} days, GitHub's {" and ".join(cfg["github"]["severities"])} advisories for open source packages from the last {cfg["github"]["days"]} days, and big updates from the last {site["update_days"]} days. High-rated flaws in tools that work closely with {", ".join(h["name"] for h in cfg["hub"][:-1])} or {cfg["hub"][-1]["name"]} also stay for {site["critical_days"]} days. For anything else, <a href="https://nvd.nist.gov/vuln/search">search the NVD</a>.</p>
+<p class="lede">This page covers all {len(by_id):,} CVEs on CISA's and the EU's exploited lists, every CVE published in the last {site["cve_days"]} days, critical ones from the last {site["critical_days"]} days, GitHub's {" and ".join(cfg["github"]["severities"])} advisories for open source packages from the last {cfg["github"]["days"]} days, and big updates from the last {site["update_days"]} days. High-rated flaws in tools that work closely with {", ".join(h["name"] for h in cfg["hub"][:-1])} or {cfg["hub"][-1]["name"]} also stay for {site["critical_days"]} days. For anything else, <a href="https://nvd.nist.gov/vuln/search">search the NVD</a>.</p>
 <p class="lede">Fix links go to the vendor's own page about that CVE. Read it to find the update for your version. This site does not test fixes or know what you have installed.</p>
 <p class="lede">"Connected to" shows how two products relate, such as one that deploys to the other. It does not mean this flaw reaches both. We list the connections by hand from official pages, so some will be missing.</p>"""
     top, grouped = [], {c["id"] for g in data["updates"] for c in g}
@@ -900,8 +1069,9 @@ def render(cfg, data, status, now):
 <main id="main" class="wrap">{warn}
 {main}</main>
 <footer><div class="wrap"><h2>Sources</h2><ul class="sources">{src_html}</ul>
-<p>Ratings are CVSS scores: 9 to 10 critical, 7 to 8.9 high, 4 to 6.9 medium, below 4 low. They measure how bad a flaw could be, not how likely you are to be hit.</p>
-<p>This product uses the NVD API but is not endorsed or certified by the NVD. Package advisories come from the <a href="https://github.com/advisories">GitHub Advisory Database</a>, used under <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>. Headlines link to their publishers. This site is independent of every organisation listed.</p></div></footer>
+<p>Ratings are CVSS scores: 9 to 10 critical, 7 to 8.9 high, 4 to 6.9 medium, below 4 low. They measure how bad a flaw could be, not how likely you are to be hit.
+NIST now scores only some new CVEs itself, so most scores come from the organisation that published the CVE, usually the vendor, or from CISA. Point at a score to see whose it is.</p>
+<p>This product uses the NVD API but is not endorsed or certified by the NVD. The EU's exploited list is <a href="https://github.com/enisaeu/CNW/tree/main/eukev">ENISA's</a>, reproduced with credit. Package advisories come from the <a href="https://github.com/advisories">GitHub Advisory Database</a>, used under <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>. Headlines link to their publishers. This site is independent of every organisation listed.</p></div></footer>
 </body></html>"""
 
     notices = sorted(data["notices"], key=lambda n: n["due"] or n["d"])
@@ -909,7 +1079,8 @@ def render(cfg, data, status, now):
     early = ""
     if notices:
         early = (f'<section id="soon"><h2>{"Fixes coming soon" if soon else "Fixes just released"}</h2><p class="lede">'
-                 "Security fixes the vendor announced in advance. Details and CVE numbers usually follow the release.</p>"
+                 f"Security fixes the vendor announced in advance. CVE numbers usually follow the release. Released fixes stay here for "
+                 f"{site['notice_days']} days, the time Cyber Essentials allows to install critical and high-risk updates.</p>"
                  f'<ul class="list">{"".join(render_notice(n, now) for n in soon + done)}</ul></section>')
     big = ""
     if data["updates"]:
@@ -923,7 +1094,7 @@ def render(cfg, data, status, now):
         if i in ("new", "exploited", "news") or n) + "</div></nav>")
     front = f"""<div class="cols"><div>
 {early}
-<section id="exploited"><h2>Exploited now</h2><p class="lede">On CISA's confirmed list. Fix these before anything else. Fix links go to the vendor's own site.</p>{kev_html}</section>
+<section id="exploited"><h2>Exploited now</h2><p class="lede">On CISA's or the EU's confirmed list. Fix these before anything else. Fix links go to the vendor's own site.</p>{kev_html}</section>
 {flips_html}
 {big}
 <section id="new"><h2>New CVEs</h2>{cve_html}</section></div>
@@ -956,9 +1127,10 @@ Files are rebuilt every hour, so read the <code>generated</code> time and poll n
 <h2>Start here</h2>{ex("v1/index.json")}<p>Lists the endpoints, the platforms and how fresh each source is.</p>
 <h2>What changed in the last day</h2>{ex("v1/changes.json")}
 <p>New CVEs, and ones whose score, exploited status, fix link or connections changed. The cheapest way for an agent to keep up: one small file per run.</p>
-<h2>Exploited now</h2>{ex("v1/exploited.json")}<p>On CISA's confirmed list in the last {cfg["site"]["kev_days"]} days, with CISA's required action and deadline.</p>
+<h2>Exploited now</h2>{ex("v1/exploited.json")}<p>On CISA's or the EU's confirmed list in the last {cfg["site"]["kev_days"]} days. CISA's entries come with a required action and a US deadline; the EU's list, from ENISA, has neither.</p>
 <h2>One CVE, with its fix</h2>{ex("v1/cve/CVE-2026-131524.json")}
 <p>Score, exploited status, the vendor's own fix page, affected products and packages, and how it connects to a platform. GitHub-only advisories use their GHSA id.</p>
+<h2>Fixes announced ahead</h2>{ex("v1/notices.json")}<p>Security releases a vendor announced in advance, when they came out, and the CVEs each release fixed once they are published.</p>
 <h2>Close to a platform</h2>{ex("v1/near/kubernetes.json")}
 <p>Platforms: {plats}. Each CVE says how it connects, such as "Controls Kubernetes", with an official source. Use <code>"close": true</code> to skip loose ties.</p>
 <h2>Everything</h2>{ex("v1/cves.json")}<p>Every CVE the site covers, as above. Download once and search it yourself, for example against a list of what you run using <code>products</code> and <code>packages</code>.</p>
@@ -981,15 +1153,16 @@ def llms_txt(cfg):
 ## Endpoints
 - {base}v1/index.json: endpoints, platforms, source health and the generated time
 - {base}v1/changes.json: CVEs new or changed in the last 24 hours (score, exploited, fix link, connections)
-- {base}v1/exploited.json: confirmed exploited by CISA in the last {cfg["site"]["kev_days"]} days, with required action and deadline
+- {base}v1/exploited.json: confirmed exploited by CISA or the EU (ENISA) in the last {cfg["site"]["kev_days"]} days. CISA's entries have a required action and US deadline
+- {base}v1/notices.json: security releases vendors announced in advance, when they came out, and the CVEs each one fixed
 - {base}v1/cve/{{CVE-ID}}.json: one CVE. GitHub-only advisories use their GHSA id. 404 means this site doesn't cover it: check https://nvd.nist.gov/vuln/detail/{{CVE-ID}}
 - {base}v1/near/{{platform}}.json: CVEs in products tied to a platform. Platforms: {plats}
 - {base}v1/cves.json: everything, for searching locally
 
 ## Fields that matter
-- exploited: not null means CISA has confirmed attacks. ransomware: true means it is used in ransomware. Treat both as most urgent.
+- exploited: not null means CISA or the EU has confirmed attacks; exploited.lists says which. ransomware: true means it is used in ransomware. Treat both as most urgent.
 - fix.url: the vendor's own advisory or fix page. fix.type is advisory, fix_page or code_fix. null means no official page is known yet.
-- score and severity: CVSS. A null score means not yet rated, not safe.
+- score and severity: CVSS. A null score means not yet rated, not safe. score_source says who scored it: nist, cisa, publisher (the organisation that filed the CVE, usually the vendor) or github.
 - products: vendor/product as filed in the CVE record, lower case with spaces as dashes. packages: ecosystem and name, such as "npm: vite".
 - connections: how a product relates to a platform, with an official source. close: false marks loose ties. A connection never means the flaw reaches the platform.
 
@@ -1023,9 +1196,9 @@ def render_atom(cfg, data, recent, now):
     by_id = {v["id"]: v for v in data["kev"] or []}
     fixes = {c["id"]: c["fix"] for c in data["scores"] if c.get("fix")}
     more = lambda i: f" Vendor's page: {fixes[i][0]}" if i in fixes else ""
-    entries = [(v["id"], "added", v["added"] + "T00:00:00+00:00", f'{v["id"]}: {v["title"]}', v["desc"] + more(v["id"]))
-               for v in recent]
-    entries += [(f["id"], "ransomware", f["on"], f'{f["id"]} now linked to ransomware: {by_id[f["id"]]["title"]}',
+    entries = [(v["id"], "added", v["added"] + "T00:00:00+00:00", f'{v["id"]}: {kev_name(v)}' + ("" if "CISA" in v.get("lists", ["CISA"]) else " (EU list)"),
+                v["desc"] + more(v["id"])) for v in recent]
+    entries += [(f["id"], "ransomware", f["on"], f'{f["id"]} now linked to ransomware: {kev_name(by_id[f["id"]])}',
                  by_id[f["id"]]["desc"] + more(f["id"])) for f in data["flips"] if f["id"] in by_id]
     entries.sort(key=lambda e: e[2], reverse=True)
     body = "".join(
@@ -1054,9 +1227,9 @@ def find_alerts(cfg, data, now):
             score = f' ({c["score"]:.1f})' if c.get("score") else ""
             event = {"url": c["fix"][0] if c.get("fix") else f'https://nvd.nist.gov/vuln/detail/{v["id"]}', "ransom": v["ransomware"]}
             if v["added"] >= since[:10]:
-                events.append({**event, "key": "exploited " + v["id"], "what": "being exploited", "t": f'{v["id"]}{score}: {v["title"]}'})
+                events.append({**event, "key": "exploited " + v["id"], "what": "being exploited", "t": f'{v["id"]}{score}: {kev_name(v)}'})
             elif v["id"] in flipped:
-                events.append({**event, "key": "ransomware " + v["id"], "what": "now used in ransomware", "t": f'{v["id"]}{score}: {v["title"]}'})
+                events.append({**event, "key": "ransomware " + v["id"], "what": "now used in ransomware", "t": f'{v["id"]}{score}: {kev_name(v)}'})
         for n in data["notices"]:
             if n["vendor"] != w["name"]:
                 continue
@@ -1115,6 +1288,7 @@ def send_alerts(cfg, store, data, topic, post=http_post):
 # ---------- API: static JSON for agents and scripts, rebuilt with the site ----------
 
 FIX_KINDS = ("advisory", "fix_page", "code_fix")
+LIST_NAMES = {"CISA": "CISA Known Exploited Vulnerabilities", "EU": "ENISA EU Known Exploited Vulnerabilities"}
 
 
 def platform_slug(name):
@@ -1124,7 +1298,8 @@ def platform_slug(name):
 def api_products(data):
     """Every vendor/product slug each CVE is filed against, so an agent can match its own inventory."""
     out = {}
-    for c in data["criticals"] + data["scores"] + [c for g in data["updates"] for c in g] + (data["cves"] or []):
+    for c in ([c for n in data["notices"] for c in n.get("cves", [])] + data["criticals"] + data["scores"]
+              + [c for g in data["updates"] for c in g] + (data["cves"] or [])):
         out.setdefault(c["id"], set()).update(c.get("on", []))
     for v in data["kev"] or []:
         out.setdefault(v["id"], set()).add(slug(v["vendor"], v["product"]))
@@ -1142,10 +1317,12 @@ def api_records(cfg, data, rows):
     for w in rows:
         v, fix = kev.get(w["i"]), w.get("f")
         out.append({
-            "id": w["i"], "title": w.get("t"), "description": w["x"], "published": w["p"] or None,
-            "score": w["c"], "cvss_version": w["v"] or None, "severity": w.get("s") or severity(w["c"]),
-            "exploited": {"added": v["added"], "ransomware": v["ransomware"], "due": v["due"] or None,
-                          "action": v["action"] or None, "source": "CISA Known Exploited Vulnerabilities"} if v else None,
+            "id": w["i"], "title": w.get("t") or None, "description": w["x"], "published": w["p"] or None,
+            "score": w["c"], "cvss_version": w["v"] or None, "score_source": w.get("b") or ("github" if w.get("s") else None),
+            "severity": w.get("s") or severity(w["c"]),
+            "exploited": {"added": v["added"], "ransomware": v["ransomware"], "due": v["due"] or None, "action": v["action"] or None,
+                          "source": " and ".join(LIST_NAMES[l] for l in v.get("lists", ["CISA"])), "lists": v.get("lists", ["CISA"]),
+                          "eu": {"added": v["eu"], "reported_by": v.get("eu_by") or []} if v.get("eu") else None} if v else None,
             "fix": {"url": fix[0], "type": FIX_KINDS[fix[1]]} if fix else None,
             "packages": w["g"][1] if "g" in w else [],
             "github_advisory": f'https://github.com/advisories/{w["g"][0]}' if "g" in w else None,
@@ -1230,6 +1407,11 @@ def write_api(cfg, store, data, rows, out, now):
                 "at": seen[r["id"]]["changed"], **r} for r in records if seen[r["id"]]["changed"] >= day_ago]
     changed.sort(key=lambda r: r["at"], reverse=True)
     dump(v1 / "changes.json", {"generated": stamp_, "since": day_ago, "count": len(changed), "cves": changed})
+    notes = [{"vendor": n["vendor"], "title": n["t"], "summary": n["x"], "notice": n["l"], "announced": n["d"], "due": n["due"],
+              "due_time_given": n["timed"], "highest_severity": n["rated"],
+              "released": [{"title": d["t"], "url": d["l"], "at": d.get("d")} for d in n["done"]],
+              "cves": [c["id"] for c in n.get("cves", [])]} for n in data["notices"]]
+    dump(v1 / "notices.json", {"generated": stamp_, "days_after_release": cfg["site"]["notice_days"], "count": len(notes), "notices": notes})
     platforms = []
     for h in cfg["hub"]:
         ps = platform_slug(h["name"])
@@ -1246,11 +1428,12 @@ def write_api(cfg, store, data, rows, out, now):
         "docs": f'{cfg["site"]["url"]}api.html', "guide_for_agents": f'{cfg["site"]["url"]}llms.txt',
         "counts": {"cves": len(records), "exploited_recent": len(exploited), "changed_24h": len(changed)},
         "endpoints": {"all": "v1/cves.json", "one": "v1/cve/{id}.json", "exploited": "v1/exploited.json",
-                      "changes": "v1/changes.json", "near": "v1/near/{platform}.json", "exploited_feed": "exploited.xml"},
+                      "changes": "v1/changes.json", "near": "v1/near/{platform}.json", "notices": "v1/notices.json", "exploited_feed": "exploited.xml"},
         "platforms": platforms,
         "sources": [{"name": s["name"], "ok": s["ok"], "copy_from": s["at"]} for s in store.status],
         "terms": "Free, no key. Fix links go to the vendor's own pages. A connection says how two products relate, "
-                 "not that a flaw reaches both. GitHub advisory data is CC BY 4.0. NVD data is used but not endorsed by NVD."})
+                 "not that a flaw reaches both. GitHub advisory data is CC BY 4.0. NVD data is used but not endorsed by NVD. "
+                 "The EU exploited list is ENISA's, reproduced with credit."})
     return records, platforms
 
 
@@ -1276,7 +1459,12 @@ def build(cfg, cache, out, now, get=http_get):
     for g in data["updates"]:
         print(f"big update: {len(g)} CVEs, {g[0].get('by')}, {g[0]['fix'][0]}")
     for n in data["notices"]:
-        print(f"notice: {n['vendor']}, due {n['due']}, {len(n['done'])} released, {n['t']}")
+        print(f"notice: {n['vendor']}, due {n['due']}, {len(n['done'])} released, {len(n.get('cves', []))} CVEs: "
+              + ", ".join(f"{c['id']} {c['score']}" for c in n.get("cves", [])) + f", {n['t']}")
+    lists = Counter("+".join(v.get("lists", [])) for v in data["kev"] or [])
+    print(f"exploited lists: {dict(lists)}, EU only in the last {cfg['site']['kev_days']} days: "
+          + ", ".join(v["id"] for v in data["kev"] or [] if v.get("lists") == ["EU"] and v["added"] >= (now - timedelta(days=cfg["site"]["kev_days"])).date().isoformat()))
+    print("scored by: " + str(dict(Counter(w.get("b") for w in rows))))
     hosts = Counter(urllib.parse.urlsplit(w["f"][0]).hostname for w in rows if "f" in w)
     print("recently exploited, no link: " + ", ".join(w["i"] for w in rows if "f" not in w
           and w.get("a", "") >= (now - timedelta(days=cfg["site"]["kev_days"])).date().isoformat()))
@@ -1296,7 +1484,8 @@ def build(cfg, cache, out, now, get=http_get):
     print(f"api: {len(records)} CVEs, " + ", ".join(f'{p["name"]} {p["count"]}' for p in platforms))
     # Only what find_alerts reads, for the separate alerts step
     since = (now - timedelta(days=7)).isoformat()[:10]
-    store.write("alert_input", {"kev": data["kev"], "scores": data["scores"], "flips": data["flips"], "notices": data["notices"],
+    store.write("alert_input", {"kev": data["kev"], "scores": data["scores"], "flips": data["flips"],
+                                "notices": [{k: v for k, v in n.items() if k != "cves"} for n in data["notices"]],
                                 "archive": {"items": [i for i in data["archive"]["items"] if i["d"] >= since]}})
     return store.status
 

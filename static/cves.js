@@ -1,7 +1,7 @@
 // Searches the CVE list in the browser. Nothing typed here leaves the device.
 const $ = (s) => document.querySelector(s);
 const PAGE = 50;
-let rows = [], limit = PAGE, from = "";      // from: show only CVEs on this vendor page
+let rows = [], limit = PAGE, from = "", ids = null;      // from: only CVEs on this vendor page. ids: only these, such as one release's
 
 const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -35,12 +35,14 @@ function connected(w, hub, role) {
 function draw1(w, full) {
   const sev = severityOf(w), li = el("li", "", "vuln"), box = el("p", "", `score ${w.s ? "word " : ""}${sev}`), body = el("div"), meta = el("p", "", "meta");
   box.append(el("b", w.s ? "Rated" : w.c == null ? "?" : w.c.toFixed(1)), el("span", sev === "unscored" ? "Not scored" : sev[0].toUpperCase() + sev.slice(1)));
-  if (w.v) box.title = `CVSS ${w.v}`;
+  const by = { nist: "NIST", cisa: "CISA", publisher: "the organisation that published the CVE", github: "GitHub" }[w.b];
+  if (w.v) box.title = `CVSS ${w.v}${by ? `, scored by ${by}` : ""}`;
+  else if (w.s) box.title = "Rated by GitHub";
   const a = el("a", w.i), h = el("h3", w.t || "");
   a.href = w.u ? `https://github.com/advisories/${w.u}` : `https://nvd.nist.gov/vuln/detail/${w.i}`;
   (w.t ? meta : h).append(a);
   if (w.p) meta.append(" ", el("span", `Published ${day(w.p)}`));
-  if (w.a) meta.append(" ", el("span", `Confirmed exploited ${day(w.a)}`), " ", el("strong", w.r ? "Used in ransomware" : "Being exploited", "ransom"));
+  if (w.a) meta.append(" ", el("span", `${w.l && !w.l.includes("CISA") ? "On the EU list" : "Confirmed exploited"} ${day(w.a)}`), " ", el("strong", w.r ? "Used in ransomware" : "Being exploited", "ransom"));
   // Show the whole description on a search, so you can see why it matched
   body.append(h, meta, el("p", full || w.x.length <= 260 ? w.x : w.x.slice(0, 260).replace(/\s\S*$/, "") + "…"));
   const fix = el("p", "", w.f ? "fix" : "fix none");
@@ -71,7 +73,7 @@ function draw1(w, full) {
 function draw() {
   const q = $("#q").value.trim(), tests = q.toLowerCase().split(/\s+/).filter(Boolean).map(matcher);
   const sev = $("#sev").value.split(" ").filter(Boolean), set = $("#set").value, [hub, role] = $("#hub").value.split("/");
-  let found = rows.filter((w) => (!from || (w.f && w.f[0] === from)) && tests.every((t) => t.test(w.text)));
+  let found = rows.filter((w) => (!from || (w.f && w.f[0] === from)) && (!ids || ids.has(w.i)) && tests.every((t) => t.test(w.text)));
   if (q) found = [...found.filter((w) => w.a), ...found.filter((w) => !w.a)];   // exploited first
   const hits = found.filter((w) => (!sev.length || sev.includes(severityOf(w))) && (!set || (set === "ransomware" ? w.r : w.a))
     && (!hub || connected(w, hub, role)));
@@ -86,6 +88,12 @@ function draw() {
     b.type = "button";
     b.addEventListener("click", () => { from = ""; change(); });
     note.append(el("p", `Only showing CVEs that link to one page on ${new URL(from).hostname.replace(/^www\./, "")}.`), b);
+  }
+  if (ids) {
+    const b = el("button", "Show all CVEs");
+    b.type = "button";
+    b.addEventListener("click", () => { ids = null; change(); });
+    note.append(el("p", `Only showing the ${ids.size === 1 ? "CVE" : `${ids.size.toLocaleString("en-GB")} CVEs`} one vendor release fixed.`), b);
   }
   // Searching a platform's name finds the platform. Offer what surrounds it too.
   const near = hub ? "" : [...document.querySelectorAll("#hub optgroup")].map((g) => g.label).find((n) => n.toLowerCase() === q.toLowerCase());
@@ -110,6 +118,7 @@ function change() {
   limit = PAGE;
   const q = $("#q").value.trim(), p = new URLSearchParams();
   if (from) p.set("from", from);
+  if (ids) p.set("ids", [...ids].join(","));
   if (q) p.set("q", q);
   if ($("#hub").value) p.set("near", $("#hub").value);
   history.replaceState(null, "", String(p) ? `?${p}` : location.pathname);
@@ -124,6 +133,8 @@ async function start() {
   $("#q").value = new URLSearchParams(location.search).get("q") || "";
   const page = new URLSearchParams(location.search).get("from");
   if (rows.some((w) => w.f && w.f[0] === page)) from = page;
+  const want = new Set((new URLSearchParams(location.search).get("ids") || "").split(",").filter((i) => /^(CVE-\d{4}-\d{4,}|GHSA(-[2-9cfghjmpqrvwx]{4}){3})$/.test(i)));
+  if (rows.some((w) => want.has(w.i))) ids = want;
   const near = new URLSearchParams(location.search).get("near");
   if ([...$("#hub").options].some((o) => o.value === near)) $("#hub").value = near;
   $(".filter").hidden = false;
