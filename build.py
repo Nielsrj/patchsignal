@@ -766,7 +766,10 @@ def collect_all(cfg, store, get=http_get):
     # Where the CVE record names no official page: the project's GitHub advisory, then the page the exploited list points to
     own_advisory = {a["cve"]: a["fix"] for a in github or [] if a["cve"] and a["fix"]}
     own_advisory |= {v["id"]: f for v in kev or [] if v["id"] not in own_advisory and (f := listed_fix(v))}
-    scores = [c if c.get("fix") or c["id"] not in own_advisory else {**c, "fix": own_advisory[c["id"]]} for c in scores]
+    # every copy of a CVE gets it, as the newest copy of a fresh one is the new-CVE list's
+    fill = lambda rows: [c if c.get("fix") or c["id"] not in own_advisory else {**c, "fix": own_advisory[c["id"]]} for c in rows]
+    scores, criticals = fill(scores), fill(criticals or [])
+    cves = None if cves is None else fill(cves)
     notices = []
     for src in cfg["notices"]:
         found = store.collect("notice_" + src["id"], src["name"],

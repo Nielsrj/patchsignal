@@ -90,7 +90,7 @@ def php(done=False):
 calls = []
 
 
-def fake_get(fail=(), ransom="Unknown", published=None, done=False, big=0, php_filed=False):
+def fake_get(fail=(), ransom="Unknown", published=None, done=False, big=0, php_filed=False, fresh_kev=False):
     def get(url, headers=None):
         if any(f in url for f in fail):
             raise OSError("down")
@@ -114,7 +114,7 @@ def fake_get(fail=(), ransom="Unknown", published=None, done=False, big=0, php_f
             kinds = ["Sample web portal flaw lets a remote attacker sign in as any user.", "Sample driver flaw lets a local user gain system rights.",
                      "Sample plugin flaw exposes stored settings to signed-in users."]
             rows = [(20000 + i, [9.8, 8.1, 5.4, None, 3.1, 7.2][i % 6], "Primary", kinds[i % 3]) for i in range(60)]
-            doc = nvd_doc(rows)
+            doc = nvd_doc(rows + ([(10002, 7.5, "Primary", "Sample mail server flaw, also in the new-CVE list.")] if fresh_kev else []))
             for i in range(big):
                 doc["vulnerabilities"].append({"cve": {"id": f"CVE-2099-{50000 + i}", "published": "2026-12-16T15:00:00.000", "sourceIdentifier": "x@google.com",
                     "affected": [{"source": "x@google.com", "affectedData": [{"vendor": "Google", "product": "Chrome"}]}],
@@ -543,6 +543,9 @@ class Tests(unittest.TestCase):
         self.assertEqual(one["fix"]["url"], "https://github.com/samplesoft/portal/security/advisories/GHSA-2222-3333-9999")    # not the researcher's
         listed = json.loads((self.out / "v1" / "cve" / "CVE-2099-10002.json").read_text())["fix"]
         self.assertEqual(listed, {"url": "https://support.examplecorp.example/advisory/42", "type": "advisory"})     # from CISA's notes, not the archived copy
+        # a CVE that is both new and exploited keeps that link: the new-CVE list's copy of it gets it too
+        fresh = b.collect_all(copy.deepcopy(CFG), b.Store(Path(self.t.name) / "c2", NOW), fake_get(fresh_kev=True))
+        self.assertEqual(next(c for c in fresh["cves"] if c["id"] == "CVE-2099-10002")["fix"][0], "https://support.examplecorp.example/advisory/42")
         self.assertIn('title="CVSS 3.1, scored by CISA"', eu_only)
         self.assertIn("CVE-2099-10004: SampleSoft Portal (EU list)", (self.out / "exploited.xml").read_text())
         calls.clear()
