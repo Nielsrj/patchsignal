@@ -54,6 +54,21 @@ def php_cve():
         "references": [{"url": "https://github.com/php/php-src/security/advisories/GHSA-2222-3333-7777", "source": filer}]}}
 
 
+def os_cves():
+    """New CVEs whose records name operating systems, an app that only runs on them, and an npm package address."""
+    one = lambda n, *names, pkg=None: {"cve": {"id": f"CVE-2099-{n}", "published": ago(hours=2).strftime("%Y-%m-%dT%H:%M:%S.000"),
+        "sourceIdentifier": "x@example.com", "vulnStatus": "Received", "descriptions": [{"lang": "en", "value": f"Sample flaw {n}."}],
+        "metrics": {}, "affected": [{"source": "x@example.com", "affectedData": [
+            {"vendor": v, "product": p, "defaultStatus": "affected", **({"packageURL": pkg} if pkg else {})} for v, p in names]}]}}
+    return [one(31001, ("Microsoft", "Windows 11 Version 24H2"), ("Microsoft", "Windows Server 2025")),
+            one(31002, ("Apple", "iOS and iPadOS"), ("Apple", "macOS")),
+            one(31003, ("Cisco", "Cisco IOS XE Software")),
+            one(31004, ("IBM", "AIX")),
+            one(31005, ("Linux", "Linux")),
+            one(31006, ("Google", "Chrome")),
+            one(31007, ("Example Vendor", "core"), pkg="pkg:npm/%40angular/core@21.0.0")]
+
+
 def nvd_doc(rows):
     out = []
     for n, score, typ, desc in rows:
@@ -90,7 +105,7 @@ def php(done=False):
 calls = []
 
 
-def fake_get(fail=(), ransom="Unknown", published=None, done=False, big=0, php_filed=False, fresh_kev=False):
+def fake_get(fail=(), ransom="Unknown", published=None, done=False, big=0, php_filed=False, fresh_kev=False, systems=False):
     def get(url, headers=None):
         if any(f in url for f in fail):
             raise OSError("down")
@@ -115,6 +130,8 @@ def fake_get(fail=(), ransom="Unknown", published=None, done=False, big=0, php_f
                      "Sample plugin flaw exposes stored settings to signed-in users."]
             rows = [(20000 + i, [9.8, 8.1, 5.4, None, 3.1, 7.2][i % 6], "Primary", kinds[i % 3]) for i in range(60)]
             doc = nvd_doc(rows + ([(10002, 7.5, "Primary", "Sample mail server flaw, also in the new-CVE list.")] if fresh_kev else []))
+            if systems:
+                doc["vulnerabilities"] += os_cves()
             for i in range(big):
                 doc["vulnerabilities"].append({"cve": {"id": f"CVE-2099-{50000 + i}", "published": "2026-12-16T15:00:00.000", "sourceIdentifier": "x@google.com",
                     "affected": [{"source": "x@google.com", "affectedData": [{"vendor": "Google", "product": "Chrome"}]}],
@@ -123,8 +140,14 @@ def fake_get(fail=(), ransom="Unknown", published=None, done=False, big=0, php_f
                     "references": [{"url": "https://chromereleases.googleblog.com/2099/x.html", "source": "x@google.com"}]}})
             return json.dumps(doc).encode()
         if url.startswith(CFG["github"]["url"]):
-            if "severity=high" in url:
-                return b"[]"
+            q = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
+            start, end = q["published"][0].split("..")
+            if q["severity"][0] != "critical":
+                new = lambda g, days: {"ghsa_id": g, "cve_id": None, "severity": "medium", "summary": "Sample medium Next.js flaw",
+                    "published_at": ago(days=days).strftime("%Y-%m-%dT%H:%M:%SZ"), "cvss_severities": {"cvss_v3": {"score": 5.3}},
+                    "source_code_location": "https://github.com/vercel/next.js", "vulnerabilities": [{"package": {"ecosystem": "npm", "name": "next"}}]}
+                found = [new("GHSA-2222-4444-5555", 1), new("GHSA-2222-4444-6666", 10)] if q["severity"][0] == "medium" else []
+                return json.dumps([a for a in found if start <= a["published_at"] <= end]).encode()
             adv = lambda g, cve, score, **k: {"ghsa_id": g, "cve_id": cve, "severity": "critical", "summary": "Sample <b>package</b> flaw", "published_at": "2026-12-16T15:00:00Z",
                 "cvss_severities": {"cvss_v3": {"score": score}}, "source_code_location": "https://github.com/argoproj/argo-cd",
                 "repository_advisory_url": f"https://api.github.com/repos/acme/thing/security-advisories/{g}",
@@ -193,8 +216,8 @@ class Tests(unittest.TestCase):
         rows = json.loads((self.out / "cves.json").read_text("utf-8"))
         ids = [w["i"] for w in rows]
         self.assertEqual(len(ids), len(set(ids)))
-        # 60 new, 3 on CISA's list (one added 90 days ago), 1 only on the EU's, 1 older critical
-        self.assertEqual(len(ids), 67)      # two of them GitHub advisories with no CVE
+        # 60 new, 3 on CISA's list (one added 90 days ago), 1 only on the EU's, 1 older critical, 1 new medium GitHub advisory
+        self.assertEqual(len(ids), 68)      # three of them GitHub advisories with no CVE
         self.assertIn("CVE-2099-10003", ids); self.assertIn("CVE-2099-30001", ids)
         self.assertEqual(ids[0], "CVE-2099-10001")    # recent and used in ransomware
         for f in ("index.html", "cves.html", "news.html"):
@@ -334,7 +357,7 @@ class Tests(unittest.TestCase):
     def test_github_advisories(self):
         page, _ = self.run_build()
         rows = {w["i"]: w for w in json.loads((self.out / "cves.json").read_text())}
-        self.assertEqual([i for i in rows if i.startswith("GHSA")], ["GHSA-2222-3333-4444", "GHSA-2222-3333-6666"])
+        self.assertEqual([i for i in rows if i.startswith("GHSA")], ["GHSA-2222-3333-4444", "GHSA-2222-3333-6666", "GHSA-2222-4444-5555"])
         alone, both, unscored = (rows[i] for i in ("GHSA-2222-3333-4444", "CVE-2099-20000", "GHSA-2222-3333-6666"))
         self.assertEqual(alone["f"], ["https://github.com/acme/thing/security/advisories/GHSA-2222-3333-4444", 0])
         self.assertEqual(alone["g"], ["GHSA-2222-3333-4444", ["npm: @acme/thing"]])
@@ -360,7 +383,7 @@ class Tests(unittest.TestCase):
         self.run_build()
         v1 = self.out / "v1"
         index = json.loads((v1 / "index.json").read_text("utf-8"))
-        self.assertEqual([p["slug"] for p in index["platforms"]], ["kubernetes", "windows", "linux", "php", "chrome", "android"])
+        self.assertEqual([p["slug"] for p in index["platforms"]], ["kubernetes", "windows", "linux", "php", "chrome", "android", "javascript"])
         allc = json.loads((v1 / "cves.json").read_text("utf-8"))
         self.assertEqual(allc["count"], len(json.loads((self.out / "cves.json").read_text("utf-8"))))
         one = json.loads((v1 / "cve" / "CVE-2099-10001.json").read_text("utf-8"))
@@ -406,7 +429,7 @@ class Tests(unittest.TestCase):
             seen.append(url)
             n = 100 if len(seen) == 1 else 1
             return json.dumps([{"ghsa_id": "GHSA-2222-3333-" + "23456789cfghj"[len(seen)] * 4, "severity": "high", "published_at": "2026-12-16T15:00:00Z"}] * n).encode()
-        got = b.fetch_github({**CFG["github"], "severities": ["high"]}, NOW, get)
+        got = b.fetch_github({**CFG["github"], "severities": ["high"], "new_severities": []}, NOW, get)
         self.assertEqual((len(seen), len(got)), (3, 2))
 
     def test_untrusted_text_and_links(self):
@@ -524,6 +547,50 @@ class Tests(unittest.TestCase):
         self.assertIsNone(link([("https://github.com/gopher-labs/x/security/advisories/GHSA-aaaa-bbbb-cccc", vc, [])], vc, "Go"))    # too short to match
         self.assertEqual([b.same_name(*t) for t in (("zephyrprojectrtos", {"zephyr"}), ("n8nio", {"n8n"}), ("app", {"apps"}), ("appsecnotes", {"app"}),
                                                     ("gopherresearch", {"go"}), ("", {""}))], [True, True, False, False, False, False])
+
+    def test_new_github_advisories_of_any_rating(self):
+        self.run_build()
+        rows = {w["i"]: w for w in json.loads((self.out / "cves.json").read_text())}
+        new = rows["GHSA-2222-4444-5555"]                    # medium, a day old: shown while new
+        self.assertEqual((new["c"], new["b"], new["g"][1]), (5.3, "github", ["npm: next"]))
+        self.assertIn(["JavaScript", "framework", "Next.js", "A framework for building websites with React.", "https://github.com/vercel/next.js"], new["k"])
+        self.assertNotIn("GHSA-2222-4444-6666", rows)        # medium and ten days old: gone, as NVD's would be
+        self.assertIn("GitHub's advisories for open source packages from the last 3 days and its critical and high ones from the last 30 days",
+                      (self.out / "cves.html").read_text())
+
+    def test_javascript_platform(self):
+        self.run_build(systems=True)
+        index = json.loads((self.out / "v1" / "index.json").read_text())
+        self.assertIn("javascript", [p["slug"] for p in index["platforms"]])
+        self.assertTrue((self.out / "feeds" / "javascript.xml").exists())
+        rows = {w["i"]: w for w in json.loads((self.out / "cves.json").read_text())}
+        self.assertEqual(rows["CVE-2099-31007"]["k"][0][:3], ["JavaScript", "framework", "Angular"])    # found by its npm package address
+        near = json.loads((self.out / "v1" / "near" / "javascript.json").read_text())
+        self.assertIn("CVE-2099-31007", [r["id"] for r in near["cves"]])
+        cfg = b.load_config()
+        on = lambda *products: [k[1:3] for k in b.connections(cfg, list(products)) if k[0] == "JavaScript"]
+        self.assertEqual(on("angular/angular.js"), [["framework", "AngularJS"]])          # before Angular, as it gets no fixes
+        self.assertEqual(on("npm/react-router"), [["framework", "React Router and Remix"]])
+        self.assertEqual(on("npm/left-pad"), [["packages", "npm package"]])
+        self.assertEqual(on("nodejs/undici"), [["part", "undici"]])
+        self.assertEqual(on("expresstech/quiz-master"), [])                               # a WordPress plugin maker, not Express
+
+    def test_operating_system_filter(self):
+        self.run_build(systems=True)
+        rows = {w["i"]: w for w in json.loads((self.out / "cves.json").read_text())}
+        self.assertEqual({n: rows[f"CVE-2099-{n}"].get("o") for n in range(31001, 31008)},
+                         {31001: ["windows"], 31002: ["macos", "ios"], 31003: ["cisco-ios"], 31004: ["unix"], 31005: ["linux"], 31006: None, 31007: None})
+        page = (self.out / "cves.html").read_text()
+        self.assertIn('<option value="unix-linux" data-members="linux unix">Unix and Linux, all</option>', page)
+        self.assertIn('<option value="cisco-ios" data-members="cisco-ios">Cisco IOS, IOS XE and IOS XR</option>', page)
+        one = json.loads((self.out / "v1" / "cve" / "CVE-2099-31002.json").read_text())
+        self.assertEqual(one["operating_systems"], ["macos", "ios"])
+        self.assertIn("ios (iOS and iPadOS (Apple))", (self.out / "llms.txt").read_text())
+        cfg = b.load_config()
+        for product, want in (("cisco/ios,-xr,-and-xe-software", ["cisco-ios"]), ("cisco/iox", []), ("microsoft/windows-admin-center", []),
+                              ("microsoft/.net-framework-4.8", ["windows"]), ("red-hat/red-hat-enterprise-linux-9", ["linux"]),
+                              ("openbsd/openssh", ["linux"]), ("hewlett-packard-enterprise-(hpe)/hp-ux", ["unix"]), ("apple/iphone-os", ["ios"])):
+            self.assertEqual(b.systems(cfg, [product]), want, product)
 
     def test_eu_exploited_list(self):
         page, _ = self.run_build()

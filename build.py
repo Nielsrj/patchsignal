@@ -302,6 +302,17 @@ def slug(vendor, product):
     return "/".join(re.sub(r"[\s_/\\-]+", "-", (t or "").strip().lower()) for t in (vendor, product))
 
 
+PACKAGE_SITES = {"https://www.npmjs.com": "npm", "https://registry.npmjs.org": "npm", "https://packagist.org": "composer"}
+
+
+def package_of(d):
+    """npm/name or composer/vendor-name, from the package address in a CVE record, as GitHub's advisories name them."""
+    if m := re.fullmatch(r"pkg:(npm|composer)/([^@?#\s]+)(@.*)?", d.get("packageURL") or ""):
+        return slug(m[1], urllib.parse.unquote(m[2]))
+    kind = PACKAGE_SITES.get((d.get("collectionURL") or "").rstrip("/"))
+    return slug(kind, d["packageName"]) if kind and d.get("packageName") else None
+
+
 def affected_products(c):
     """Every product the record itself says is affected, from the filer and from NVD's own analysis."""
     out = set()
@@ -310,6 +321,8 @@ def affected_products(c):
             states = {v.get("status") for v in d.get("versions") or []} | {d.get("defaultStatus")}
             if "affected" in states or states == {None}:     # some vendors also list products that are fine
                 out.add(slug(d.get("vendor"), d.get("product")))
+                if pkg := package_of(d):
+                    out.add(pkg)
     for conf in c.get("configurations") or []:
         for node in conf.get("nodes") or []:
             for m in node.get("cpeMatch") or []:
@@ -317,6 +330,22 @@ def affected_products(c):
                 if m.get("vulnerable") and len(p) > 4:
                     out.add(slug(p[3].replace("\\", ""), p[4].replace("\\", "")))
     return sorted(out)[:40]
+
+
+def system_patterns(cfg):
+    """Each operating system's product patterns: its own, plus those of the platform links it names."""
+    out = {}
+    for o in cfg.get("os", []):
+        if "members" not in o:
+            roles = {tuple(r.split("/")) for r in o.get("roles", [])}
+            out[o["id"]] = o.get("match", []) + [m for link in cfg["link"] if (link["hub"], link["role"]) in roles for m in link["match"]]
+    return out
+
+
+def systems(cfg, products):
+    """The operating systems a CVE is in, going by the products its record names."""
+    pats = cfg.setdefault("_os", system_patterns(cfg))
+    return [o for o, ms in pats.items() if any(fnmatchcase(p, m) for m in ms for p in products)]
 
 
 def connections(cfg, products):
@@ -419,12 +448,13 @@ def parse_advisories(raw):
                     "pkg": list(dict.fromkeys(f'{p["ecosystem"]}: {p["name"]}' for p in packages if p.get("name"))),
                     "fix": [f"https://github.com/{own[1]}/security/advisories/{own[2]}", 0] if own else None,
                     "on": ([slug(repo[1], repo[2])] if repo else [])
-                          + [slug("composer", p["name"]) for p in packages if p.get("ecosystem") == "composer" and p.get("name")]})
+                          + [slug(p["ecosystem"], p["name"]) for p in packages if p.get("ecosystem") in ("composer", "npm") and p.get("name")]})
     return out
 
 
-def fetch_github(cfg, now, get):
-    """GitHub pages by cursor in a header. Asking for a day at a time, and halving a full page, avoids needing one."""
+def fetch_github(cfg, now, get, new_days=3):
+    """GitHub pages by cursor in a header. Asking for a day at a time, and halving a full page, avoids needing one.
+    Critical and high advisories for `days`; medium and low ones only while new, like every other new CVE."""
     token = os.environ.get("GITHUB_TOKEN")
     headers = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28",
                **({"Authorization": f"Bearer {token}"} if token else {})}
@@ -438,6 +468,7 @@ def fetch_github(cfg, now, get):
         mid = start + (end - start) // 2
         return span(sev, start, mid) + span(sev, mid, end)
     rows = [a for sev in cfg["severities"] for a in span(sev, now - timedelta(days=cfg["days"]), now)]
+    rows += [a for sev in cfg.get("new_severities", []) for a in span(sev, now - timedelta(days=new_days), now)]
     return list({a["id"]: a for a in rows}.values())
 
 
@@ -762,7 +793,7 @@ def collect_all(cfg, store, get=http_get):
     if others:
         scores += store.collect("other_exploited", cfg["nvd"]["name"] + ", scores for other exploited CVEs",
                                 lambda: (load_other_exploited(cfg, store, others, get), "")) or []
-    github = store.collect("github", cfg["github"]["name"], lambda: (fetch_github(cfg["github"], now, get), ""))
+    github = store.collect("github", cfg["github"]["name"], lambda: (fetch_github(cfg["github"], now, get, site["cve_days"]), ""))
     # Where the CVE record names no official page: the project's GitHub advisory, then the page the exploited list points to
     own_advisory = {a["cve"]: a["fix"] for a in github or [] if a["cve"] and a["fix"]}
     own_advisory |= {v["id"]: f for v in kev or [] if v["id"] not in own_advisory and (f := listed_fix(v))}
@@ -945,9 +976,11 @@ def cve_rows(data, cfg, now):
                 row |= {"c": g["score"], "v": g["cvss"], "b": "github"} if g["score"] else {"s": g["sev"]}
             if cid not in known:
                 row["u"] = g["id"]       # not in what we read from NVD, so the name links to GitHub
-        near = connections(cfg, ([slug(v["vendor"], v["product"])] if v else []) + c.get("on", []) + (g["on"] if g else []))
-        if near:
+        products = ([slug(v["vendor"], v["product"])] if v else []) + c.get("on", []) + (g["on"] if g else [])
+        if near := connections(cfg, products):
             row["k"] = near
+        if os_ := systems(cfg, products):
+            row["o"] = os_
         if v:
             row |= {"t": kev_name(v), "n": f'{v["vendor"]} {v["product"]}', "a": v["added"], "r": v["ransomware"]}
             if "EU" in v.get("lists", []):
@@ -1016,16 +1049,19 @@ def render(cfg, data, status, now):
     hub_opts = "".join(f'<optgroup label="{esc(h["name"])}" data-loose="{esc(" ".join(h["loose"]))}"><option value="{esc(h["name"])}">{esc(h["name"])} and what is close to it</option>'
                        + "".join(f'<option value="{esc(h["name"])}/{esc(r)}">{esc(t)}</option>' for r, t in h.items() if r not in ("name", "loose", "every", "busy")) + "</optgroup>"
                        for h in cfg["hub"])
+    os_opts = "".join(f'<option value="{esc(o["id"])}" data-members="{esc(" ".join(o.get("members", [o["id"]])))}">{esc(o["name"])}</option>' for o in cfg.get("os", []))
     full_html = f"""{missing}<form class="filter" hidden><label>Search <input type="search" id="q" placeholder="Product, vendor or CVE"></label>
 <label>Show <select id="set"><option value="">All CVEs</option><option value="exploited">Exploited only</option><option value="ransomware">Used in ransomware</option></select></label>
 <label>Rating <select id="sev"><option value="">All ratings</option><option value="critical">Critical</option><option value="critical high">Critical and high</option><option value="unscored">Not scored yet</option></select></label>
+<label>Operating system <select id="os"><option value="">Any</option>{os_opts}</select></label>
 <label>Connected to <select id="hub"><option value="">Anything</option>{hub_opts}</select></label>
 <output id="shown" aria-live="polite"></output></form>
 <div id="none" class="note" hidden></div>
 <ul class="list" id="cves">{"".join(render_cve(w, cfg) for w in rows[:50])}</ul>
 <button type="button" id="more" hidden>Show more</button>
-<p class="lede">This page covers all {len(by_id):,} CVEs on CISA's and the EU's exploited lists, every CVE published in the last {site["cve_days"]} days, critical ones from the last {site["critical_days"]} days, GitHub's {" and ".join(cfg["github"]["severities"])} advisories for open source packages from the last {cfg["github"]["days"]} days, and big updates from the last {site["update_days"]} days. High-rated flaws in tools that work closely with {", ".join(h["name"] for h in cfg["hub"][:-1])} or {cfg["hub"][-1]["name"]} also stay for {site["critical_days"]} days. For anything else, <a href="https://nvd.nist.gov/vuln/search">search the NVD</a>.</p>
+<p class="lede">This page covers all {len(by_id):,} CVEs on CISA's and the EU's exploited lists, every CVE published in the last {site["cve_days"]} days, critical ones from the last {site["critical_days"]} days, GitHub's advisories for open source packages from the last {site["cve_days"]} days and its {" and ".join(cfg["github"]["severities"])} ones from the last {cfg["github"]["days"]} days, and big updates from the last {site["update_days"]} days. High-rated flaws in tools that work closely with {", ".join(h["name"] for h in cfg["hub"][:-1])} or {cfg["hub"][-1]["name"]} also stay for {site["critical_days"]} days. For anything else, <a href="https://nvd.nist.gov/vuln/search">search the NVD</a>.</p>
 <p class="lede">Fix links go to the vendor's own page about that CVE. Read it to find the update for your version. This site does not test fixes or know what you have installed.</p>
+<p class="lede">"Operating system" finds flaws in the system itself or in what ships with it, going by the products the CVE record names. A flaw in an app that runs on a system, such as a browser, is not counted for it.</p>
 <p class="lede">"Connected to" shows how two products relate, such as one that deploys to the other. It does not mean this flaw reaches both. We list the connections by hand from official pages, so some will be missing.</p>"""
     top, grouped = [], {c["id"] for g in data["updates"] for c in g}
     if cves is None:
@@ -1185,6 +1221,7 @@ A connection shows how two products relate, not that a flaw reaches both. GitHub
 def llms_txt(cfg):
     base, name = cfg["site"]["url"], cfg["site"]["name"]
     plats = ", ".join(platform_slug(h["name"]) for h in cfg["hub"])
+    oses = ", ".join(f'{o["id"]} ({o["name"]})' for o in cfg.get("os", []) if "members" not in o)
     return f"""# {name}
 
 > Early warning for vulnerabilities: what is being exploited, new CVEs with ratings, and links to each vendor's own fix.
@@ -1205,6 +1242,7 @@ def llms_txt(cfg):
 - score and severity: CVSS. A null score means not yet rated, not safe. score_source says who scored it: nist, cisa, publisher (the organisation that filed the CVE, usually the vendor) or github.
 - products: vendor/product as filed in the CVE record, lower case with spaces as dashes. packages: ecosystem and name, such as "npm: vite".
 - connections: how a product relates to a platform, with an official source. close: false marks loose ties. A connection never means the flaw reaches the platform.
+- operating_systems: the systems the flaw is in, or that ship the affected part, going by the products the record names: {oses}. A flaw in an app that runs on a system is not counted for it.
 
 ## Suggested workflow for an agent
 1. Keep a list of what the user runs: vendor/product slugs, package names and platforms.
@@ -1367,6 +1405,7 @@ def api_records(cfg, data, rows):
             "packages": w["g"][1] if "g" in w else [],
             "github_advisory": f'https://github.com/advisories/{w["g"][0]}' if "g" in w else None,
             "products": products.get(w["i"], []),
+            "operating_systems": w.get("o", []),
             "connections": [{"platform": hub, "role": role, "role_text": hubs[hub][role], "product": name,
                              "close": role not in hubs[hub]["loose"], **({"why": rest[0], "source": rest[1]} if rest else {})}
                             for hub, role, name, *rest in w.get("k", [])],
@@ -1496,6 +1535,7 @@ def build(cfg, cache, out, now, get=http_get):
         print(f'connected to {h["name"]}: {len(near)}, {close} of them closely, ' + ", ".join(f"{n} {c}" for n, c in Counter(k[2] for w in near for k in w["k"]).most_common()))
         print(f'mention {h["name"]} but have no connection: ' + ", ".join(sorted({p for c in (data["cves"] or []) + data["criticals"] + data["scores"]
               if h["name"].lower() in c["desc"].lower() and not connections(cfg, c.get("on", [])) for p in c.get("on", [])})[:60]))
+    print("operating systems: " + str(dict(Counter(o for w in rows for o in w.get("o", [])))))
     for g in data["updates"]:
         print(f"big update: {len(g)} CVEs, {g[0].get('by')}, {g[0]['fix'][0]}")
     for n in data["notices"]:

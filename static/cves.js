@@ -73,10 +73,11 @@ function draw1(w, full) {
 function draw() {
   const q = $("#q").value.trim(), tests = q.toLowerCase().split(/\s+/).filter(Boolean).map(matcher);
   const sev = $("#sev").value.split(" ").filter(Boolean), set = $("#set").value, [hub, role] = $("#hub").value.split("/");
+  const systems = $("#os").value ? $("#os").selectedOptions[0].dataset.members.split(" ") : null;
   let found = rows.filter((w) => (!from || (w.f && w.f[0] === from)) && (!ids || ids.has(w.i)) && tests.every((t) => t.test(w.text)));
   if (q) found = [...found.filter((w) => w.a), ...found.filter((w) => !w.a)];   // exploited first
   const hits = found.filter((w) => (!sev.length || sev.includes(severityOf(w))) && (!set || (set === "ransomware" ? w.r : w.a))
-    && (!hub || connected(w, hub, role)));
+    && (!hub || connected(w, hub, role)) && (!systems || (w.o || []).some((o) => systems.includes(o))));
   $("#cves").replaceChildren(...hits.slice(0, limit).map((w) => draw1(w, Boolean(q))));
   $("#more").hidden = hits.length <= limit;
   const ex = hits.filter((w) => w.a).length;
@@ -108,7 +109,7 @@ function draw() {
   if (q && hidden) {
     const b = el("button", `Show ${hidden.toLocaleString("en-GB")} more hidden by your filters`);
     b.type = "button";
-    b.addEventListener("click", () => { $("#sev").value = ""; $("#set").value = ""; $("#hub").value = ""; change(); });
+    b.addEventListener("click", () => { $("#sev").value = ""; $("#set").value = ""; $("#hub").value = ""; $("#os").value = ""; change(); });
     note.append(b);
   }
   note.hidden = !note.childNodes.length;
@@ -121,6 +122,7 @@ function change() {
   if (ids) p.set("ids", [...ids].join(","));
   if (q) p.set("q", q);
   if ($("#hub").value) p.set("near", $("#hub").value);
+  if ($("#os").value) p.set("os", $("#os").value);
   history.replaceState(null, "", String(p) ? `?${p}` : location.pathname);
   draw();
 }
@@ -137,9 +139,11 @@ async function start() {
   if (rows.some((w) => want.has(w.i))) ids = want;
   const near = new URLSearchParams(location.search).get("near");
   if ([...$("#hub").options].some((o) => o.value === near)) $("#hub").value = near;
+  const os = new URLSearchParams(location.search).get("os");
+  if ([...$("#os").options].some((o) => o.value === os)) $("#os").value = os;
   $(".filter").hidden = false;
   $(".filter").addEventListener("submit", (e) => e.preventDefault());
-  for (const id of ["#q", "#sev", "#set", "#hub"]) $(id).addEventListener("input", change);
+  for (const id of ["#q", "#sev", "#set", "#os", "#hub"]) $(id).addEventListener("input", change);
   $("#more").addEventListener("click", () => { limit += PAGE; draw(); });
   draw();
 }

@@ -43,6 +43,7 @@ name = "GitHub Advisory Database"
 url = "https://api.github.com/advisories"
 severities = ["critical", "high"]
 days = 30
+new_severities = ["medium", "low"]         # these only while new (cve_days), like every other new CVE
 
 # ---- Vendors that announce fixes before releasing them ----
 # category: only entries the vendor files under this feed category are read as notices.

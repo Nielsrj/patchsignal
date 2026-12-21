@@ -63,6 +63,15 @@ direct = "Android itself"
 chips = "Chips in Android devices"
 makers = "Makes Android devices"
 
+[[hub]]
+name = "JavaScript"
+loose = ["packages"]                      # npm has more advisories than any other package registry
+direct = "JavaScript runtime"
+part = "Comes with Node.js"
+framework = "JavaScript framework"
+tools = "JavaScript build tool"
+packages = "npm package"
+
 [[link]]
 hub = "Kubernetes"
 role = "traffic"
@@ -1192,3 +1201,266 @@ hub = "Android"
 role = "direct"
 name = "Android"
 match = ["google/android", "android/framework", "android/kernel", "android/runtime", "android/android*"]
+
+# ---- JavaScript: runtimes, what ships with Node.js, frameworks, build tools, then any npm package ----
+
+[[link]]
+hub = "JavaScript"
+role = "direct"
+name = "Node.js"
+match = ["nodejs/node", "nodejs/node.js", "nodejs/nodejs", "node.js/node.js"]
+why = "Runs JavaScript outside the browser, mostly on servers."
+source = "https://github.com/nodejs/node"
+
+[[link]]
+hub = "JavaScript"
+role = "direct"
+name = "Deno"
+match = ["denoland/deno", "deno/deno", "deno-land/deno"]
+why = "Runs JavaScript and TypeScript outside the browser."
+source = "https://github.com/denoland/deno"
+
+[[link]]
+hub = "JavaScript"
+role = "direct"
+name = "Bun"
+match = ["oven-sh/bun", "oven/bun", "bun/bun"]
+why = "Runs JavaScript outside the browser, and installs packages."
+source = "https://github.com/oven-sh/bun"
+
+[[link]]
+hub = "JavaScript"
+role = "part"
+name = "npm"
+match = ["npm/cli", "npmjs/npm", "npm/npm", "npm/npm-cli"]
+why = "Installs packages, and ships inside Node.js."
+source = "https://github.com/nodejs/node/tree/main/deps/npm"
+
+[[link]]
+hub = "JavaScript"
+role = "part"
+name = "undici"
+match = ["nodejs/undici", "npm/undici"]
+why = "The HTTP client behind Node.js's built-in fetch."
+source = "https://github.com/nodejs/node/blob/main/doc/api/globals.md"
+
+[[link]]
+hub = "JavaScript"
+role = "framework"
+name = "AngularJS"
+match = ["angular/angular.js", "angularjs/*", "angular/angularjs", "npm/angular"]
+why = "The original Angular. Its support ended in January 2022, so new flaws get no official fix."
+source = "https://github.com/angular/angular.js/blob/master/SECURITY.md"
+
+[[link]]
+hub = "JavaScript"
+role = "framework"
+name = "Angular"
+match = ["angular/*", "google/angular*", "npm/@angular-*"]
+why = "A platform for building web apps in TypeScript and JavaScript."
+source = "https://github.com/angular/angular"
+
+[[link]]
+hub = "JavaScript"
+role = "framework"
+name = "React Router and Remix"
+match = ["remix-run/*", "shopify/remix*", "npm/react-router*", "npm/@remix-run-*"]
+why = "Handles moving between pages in React apps."
+source = "https://github.com/remix-run/react-router"
+
+[[link]]
+hub = "JavaScript"
+role = "framework"
+name = "React Native"
+match = ["facebook/react-native*", "meta/react-native*", "react-native-community/*", "npm/react-native*", "npm/@react-native-*"]
+why = "Builds phone apps with React."
+source = "https://github.com/facebook/react-native"
+
+[[link]]
+hub = "JavaScript"
+role = "framework"
+name = "React"
+match = ["react/*", "facebook/react", "facebook/react-*", "meta/react", "meta/react-*", "npm/react", "npm/react-dom", "npm/react-server-dom-*"]
+why = "A library for building user interfaces, on the web and in apps."
+source = "https://github.com/facebook/react"
+
+[[link]]
+hub = "JavaScript"
+role = "framework"
+name = "Next.js"
+match = ["vercel/next.js", "vercel/next", "vercel/nextjs", "zeit/next.js", "npm/next"]
+why = "A framework for building websites with React."
+source = "https://github.com/vercel/next.js"
+
+[[link]]
+hub = "JavaScript"
+role = "framework"
+name = "Vue"
+match = ["vuejs/*", "vue/*", "vue.js/*", "npm/vue", "npm/@vue-*"]
+why = "A framework for building web user interfaces."
+source = "https://github.com/vuejs/core"
+
+[[link]]
+hub = "JavaScript"
+role = "framework"
+name = "Nuxt"
+match = ["nuxt/*", "nuxtjs/*", "npm/nuxt", "npm/@nuxt-*"]
+why = "A framework for building websites with Vue."
+source = "https://github.com/nuxt/nuxt"
+
+[[link]]
+hub = "JavaScript"
+role = "framework"
+name = "Svelte and SvelteKit"
+match = ["sveltejs/*", "svelte/*", "npm/svelte", "npm/@sveltejs-*"]
+why = "A framework for building websites with Svelte."
+source = "https://github.com/sveltejs/kit"
+
+[[link]]
+hub = "JavaScript"
+role = "framework"
+name = "Express"
+match = ["expressjs/*", "openjsf/express", "npm/express"]
+why = "A framework for web servers on Node.js."
+source = "https://github.com/expressjs/express"
+
+[[link]]
+hub = "JavaScript"
+role = "framework"
+name = "NestJS"
+match = ["nestjs/*", "npm/@nestjs-*"]
+why = "A framework for server apps on Node.js."
+source = "https://github.com/nestjs/nest"
+
+[[link]]
+hub = "JavaScript"
+role = "framework"
+name = "Fastify"
+match = ["fastify/*", "npm/fastify", "npm/@fastify-*"]
+why = "A framework for web servers on Node.js."
+source = "https://github.com/fastify/fastify"
+
+[[link]]
+hub = "JavaScript"
+role = "framework"
+name = "Astro"
+match = ["withastro/*", "astro/astro", "npm/astro", "npm/@astrojs-*"]
+why = "A framework for building content websites."
+source = "https://github.com/withastro/astro"
+
+[[link]]
+hub = "JavaScript"
+role = "framework"
+name = "jQuery"
+match = ["jquery/*", "npm/jquery*"]
+why = "A library many websites, often older ones, use to change pages."
+source = "https://github.com/jquery/jquery"
+
+[[link]]
+hub = "JavaScript"
+role = "tools"
+name = "Vite"
+match = ["vitejs/*", "voidzero-dev/vite*", "npm/vite", "npm/vite-plus", "npm/@vitejs-*"]
+why = "Builds web projects and serves them during development."
+source = "https://github.com/vitejs/vite"
+
+[[link]]
+hub = "JavaScript"
+role = "tools"
+name = "webpack"
+match = ["webpack/*", "webpack.js/*", "npm/webpack*"]
+why = "Bundles JavaScript and other files for the browser."
+source = "https://github.com/webpack/webpack"
+
+[[link]]
+hub = "JavaScript"
+role = "tools"
+name = "esbuild"
+match = ["evanw/esbuild", "esbuild/esbuild", "npm/esbuild"]
+why = "Bundles JavaScript for the browser."
+source = "https://github.com/evanw/esbuild"
+
+[[link]]
+hub = "JavaScript"
+role = "tools"
+name = "Rollup"
+match = ["rollup/*", "rollupjs/*", "npm/rollup", "npm/@rollup-*"]
+why = "Bundles JavaScript for the browser."
+source = "https://github.com/rollup/rollup"
+
+[[link]]
+hub = "JavaScript"
+role = "tools"
+name = "Babel"
+match = ["babel/*", "babeljs/*", "npm/@babel-*"]
+why = "Turns modern JavaScript into code older browsers can run."
+source = "https://github.com/babel/babel"
+
+[[link]]
+hub = "JavaScript"
+role = "tools"
+name = "pnpm"
+match = ["pnpm/*", "npm/pnpm"]
+why = "Installs the packages JavaScript projects depend on."
+source = "https://github.com/pnpm/pnpm"
+
+[[link]]
+hub = "JavaScript"
+role = "tools"
+name = "Yarn"
+match = ["yarnpkg/*", "npm/yarn"]
+why = "Installs the packages JavaScript projects depend on."
+source = "https://github.com/yarnpkg/berry"
+
+[[link]]
+hub = "JavaScript"
+role = "packages"
+name = "npm package"
+match = ["npm/*"]
+why = "Installed into JavaScript projects from npm."
+source = "https://github.com/npm/cli"
+
+# ---- Operating systems, for the "Operating system" filter ----
+# A CVE counts for a system when its record names the system itself, or a part that ships and updates with it.
+# roles: links above that count. match: more products, matched like links. members: an option covering several.
+
+[[os]]
+id = "windows"
+name = "Windows"
+roles = ["Windows/direct", "Windows/part"]
+
+[[os]]
+id = "unix-linux"
+name = "Unix and Linux, all"
+members = ["linux", "unix"]
+
+[[os]]
+id = "linux"
+name = "Linux"
+roles = ["Linux/direct", "Linux/part", "Linux/distro"]
+
+[[os]]
+id = "unix"
+name = "Other Unix: AIX, Solaris, BSD, HP-UX"
+match = ["ibm/aix*", "oracle/solaris*", "oracle*/*solaris*", "sun/solaris*", "sun/sunos*", "freebsd/*", "openbsd/openbsd",
+         "netbsd/*", "hp/hp-ux*", "hpe*/hp-ux*", "hewlett-packard*/hp-ux*"]
+
+[[os]]
+id = "macos"
+name = "macOS"
+match = ["apple/macos*", "apple/mac-os*", "apple/os-x*"]
+
+[[os]]
+id = "ios"
+name = "iOS and iPadOS (Apple)"
+match = ["apple/ios*", "apple/ipados*", "apple/iphone-os*", "apple/ipad-os*"]
+
+[[os]]
+id = "android"
+name = "Android"
+roles = ["Android/direct", "Android/chips", "Android/makers"]
+
+[[os]]
+id = "cisco-ios"
+name = "Cisco IOS, IOS XE and IOS XR"
+match = ["cisco/ios*", "cisco/cisco-ios*"]                 # IOS, IOS XE, IOS XR; not IOx

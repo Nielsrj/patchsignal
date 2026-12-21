@@ -36,6 +36,7 @@ summary{cursor:pointer;color:var(--link);padding-block:.35rem;width:fit-content}
 .flips{background:var(--band);padding:1.25rem}.flips p{margin:0 0 .6rem}.flips span{color:var(--soft)}
 .filter{display:flex;flex-wrap:wrap;gap:.75rem 1rem;align-items:end;margin-bottom:1.5rem}
 .filter label{display:grid;gap:.2rem;flex:1 1 9.5rem;min-width:0}
+.filter label:first-child{flex:2 1 16rem}       /* search gets the room: it is what most people use */
 input[type=search],select{font:inherit;color:inherit;background:var(--page);border:1px solid var(--soft);border-radius:4px;padding:.55rem .6rem;width:100%;min-height:2.9rem}
 output{flex-basis:100%;color:var(--soft)}
 .news li{padding-block:.7rem;border-top:1px solid var(--line)}.news a{font-weight:600;line-height:1.35;display:block}.news span{color:var(--soft);font-size:.92rem}
