@@ -537,6 +537,11 @@ class Tests(unittest.TestCase):
         k = "https://git.kernel.org/stable/c/abc"
         self.assertEqual(link([(k, "kernel", [])], "kernel", "Linux"), [k, 2])
         self.assertEqual(b.site_of("www.example.co.uk"), "example.co.uk")
+        # NVD sometimes tags a vulnerability database's page as the vendor's advisory too: CVE-2010-3035 got X-Force
+        xf, old = "https://exchange.xforce.ibmcloud.com/vulnerabilities/61443", "http://www.cisco.com/en/US/products/x.shtml"
+        self.assertIsNone(link([(xf, "psirt@cisco.com", ["VDB Entry", "Vendor Advisory"]), (old, "psirt@cisco.com", ["Broken Link", "Vendor Advisory"])],
+                               "psirt@cisco.com", "Cisco"))
+        self.assertIsNone(b.listed_fix({"vendor": "Cisco", "product": "IOS XR", "links": ["https://secunia.com/advisories/41190"]}))
         # a project's own GitHub advisory counts, whoever filed the CVE; a researcher's repo about someone else's product doesn't
         php = "https://github.com/php/php-src/security/advisories/GHSA-8w5p-3fr7-83xp"
         self.assertEqual(link([(php, "security@php.net", [])], "security@php.net", "PHP Group"), [php, 0])

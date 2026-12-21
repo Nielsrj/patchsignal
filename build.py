@@ -217,7 +217,8 @@ NOT_VENDORS = {"vuldb.com", "zerodayinitiative.com", "wordfence.com", "patchstac
                "exploit-db.com", "packetstormsecurity.com", "packetstorm.news", "seclists.org", "securityfocus.com",
                "securitytracker.com", "huntr.com", "huntr.dev", "hackerone.com", "medium.com", "openwall.com",
                "cert.org", "cisa.gov", "us-cert.gov", "nist.gov", "cve.org", "mitre.org", "snyk.io",
-               "archive.org", "europa.eu", "jvn.jp"}       # copies of pages, the EU's databases, Japan's CERT notes
+               "archive.org", "europa.eu", "jvn.jp",       # copies of pages, the EU's databases, Japan's CERT notes
+               "ibmcloud.com", "iss.net", "secunia.com", "osvdb.org", "vupen.com", "securityreason.com"}   # IBM X-Force and older databases
 # Projects whose official pages sit on a different domain from the address that files their CVEs
 OFFICIAL_HOSTS = {"git.kernel.org", "chromereleases.googleblog.com", "source.android.com"}
 GITHUB_ADVISORY = re.compile(r"/[^/]+/[^/]+/security/advisories/GHSA-[\w-]+/?$")
@@ -272,7 +273,8 @@ def fix_link(c):
     for n, ref in enumerate(c.get("references") or []):
         tags, url = set(ref.get("tags") or []), ref.get("url", "")
         u = safe_url(url)
-        if not u or len(u.path) < 2 and not u.query or tags & {"Broken Link", "Not Applicable", "Exploit"}:
+        # a vulnerability database's page is never the vendor's, even when NVD also tags it "Vendor Advisory"
+        if not u or len(u.path) < 2 and not u.query or tags & {"Broken Link", "Not Applicable", "Exploit", "VDB Entry"}:
             continue
         host = u.hostname.lower()
         if site_of(host) in NOT_VENDORS:
