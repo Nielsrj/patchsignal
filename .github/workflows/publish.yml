@@ -1,9 +1,10 @@
 name: Refresh and publish
+# cron-job.org starts this at the top of every hour, and backup.yml starts it if nothing has run for 50 minutes.
+# No schedule here on purpose: GitHub switches off scheduled workflows in a public repo after 60 days without
+# activity, and a switched-off workflow refuses cron-job.org's calls too.
 on:
   push:
     branches: [main]
-  schedule:
-    - cron: "23 * * * *"       # hourly, because GitHub skips or delays some runs
   workflow_dispatch:
 permissions:
   contents: read

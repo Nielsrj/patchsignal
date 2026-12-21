@@ -1452,7 +1452,7 @@ match = ["apple/macos*", "apple/mac-os*", "apple/os-x*"]
 
 [[os]]
 id = "ios"
-name = "iOS and iPadOS (Apple)"
+name = "Apple iOS and iPadOS"
 match = ["apple/ios*", "apple/ipados*", "apple/iphone-os*", "apple/ipad-os*"]
 
 [[os]]

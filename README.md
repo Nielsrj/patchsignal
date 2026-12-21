@@ -2,7 +2,7 @@
 
 [patchthisfirst.co.uk](https://patchthisfirst.co.uk/) shows the vulnerabilities being exploited right now, new CVEs with their CVSS ratings, and a searchable archive of security news.
 
-It only uses government agencies, security companies, open source projects and established press. It never uses ransomware leak sites, or trackers that link to them. The site refreshes about once an hour.
+It only uses government agencies, security companies, open source projects and established press. It never uses ransomware leak sites, or trackers that link to them. The site refreshes every hour, and reads the NVD every two hours, as the NVD asks.
 
 ## What's on the site
 
@@ -23,7 +23,7 @@ It only uses government agencies, security companies, open source projects and e
 - **Operating system** filters to flaws in Windows, Linux, other Unix (AIX, Solaris, BSD, HP-UX), macOS, iOS and iPadOS, Android, or Cisco IOS, IOS XE and IOS XR, or in a part that ships with the system. It goes by the products the CVE record names, so a flaw in an app that merely runs on a system isn't counted for it.
 - **Connected to** shows when a CVE's product is tied to Kubernetes, Windows, Linux, PHP, Chrome, Android or JavaScript, and how. Each connection comes from an official source and is matched on the products named in the CVE record. It does not mean the flaw reaches that platform. The connections are listed by hand, so some will be missing.
 - **Country** in the news filter means where the source is based, not where the incident happened.
-- **Outages:** if a source can't be reached, the site shows the last good copy and says how old it is. The page warns you if it hasn't refreshed for over 12 hours.
+- **Outages:** if a source can't be reached, the site shows the last good copy and says how old it is. Every page warns you if it hasn't refreshed for over 3 hours.
 
 ## Limits
 
@@ -31,6 +31,11 @@ It only uses government agencies, security companies, open source projects and e
 - News shows headlines, the short summary from each feed, and a link to the publisher. Never full articles.
 - The EU's list has no deadlines or required actions. CISA's due dates are for US federal agencies. They aren't binding in the UK, but they show how urgent CISA thinks a flaw is.
 - For anything older or less severe than what's listed here, [search the NVD](https://nvd.nist.gov/vuln/search).
+
+## How it runs
+
+- A GitHub Actions workflow rebuilds the site and publishes it to GitHub Pages. cron-job.org starts it at the top of every hour, and a backup workflow starts it if nothing has run for 50 minutes. The main workflow has no schedule of its own, because GitHub switches off scheduled workflows in a public repository after 60 days without activity, and a switched-off workflow refuses cron-job.org's calls too.
+- Only the `main` branch can publish. Text from outside sources is escaped, and every page blocks any script that isn't the site's own. [llms.txt](https://patchthisfirst.co.uk/llms.txt) tells AI agents to treat titles and descriptions as data, never as instructions.
 
 ## Credits
 

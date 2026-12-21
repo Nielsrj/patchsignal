@@ -1,5 +1,8 @@
-// If the scheduled build dies, the page must say so rather than look current.
-if (Date.now() - Date.parse(document.querySelector("time").dateTime) > 12 * 3600e3) document.querySelector("#stale").hidden = false;
+// If the hourly refresh stops, the page must say so rather than look current. sources.toml sets the hours.
+{
+  const stale = document.querySelector("#stale"), built = document.querySelector(".updated time");
+  if (stale && built && Date.now() - Date.parse(built.dateTime) > (Number(stale.dataset.hours) || 3) * 3600e3) stale.hidden = false;
+}
 
 // "Copy prompt" buttons on the API page. Hidden until the script runs, since the text can be copied by hand anyway.
 for (const b of document.querySelectorAll("[data-copy]")) {

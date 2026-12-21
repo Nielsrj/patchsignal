@@ -1,0 +1,28 @@
+name: Backup refresh
+# A fallback in case cron-job.org's hourly call fails: starts a refresh only when none has started for 50 minutes.
+# GitHub skips or delays many scheduled runs, and switches this workflow off after 60 days without activity in the
+# repo. That only stops this backup. The refresh itself (publish.yml) has no schedule, so it is never switched off.
+on:
+  schedule:
+    - cron: "23 * * * *"
+  workflow_dispatch:
+permissions: {}
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Start a refresh if none has started in the last 50 minutes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          last=$(gh run list --workflow publish.yml --limit 1 --json createdAt --jq '.[0].createdAt')
+          if [ -n "$last" ] && [ $(( $(date +%s) - $(date -d "$last" +%s) )) -lt 3000 ]; then
+            echo "A refresh started at $last, so there is nothing to do."
+          else
+            gh workflow run publish.yml --ref main
+            echo "No refresh since ${last:-ever}, so one has been started."
+          fi

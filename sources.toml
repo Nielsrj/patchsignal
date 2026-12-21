@@ -21,6 +21,7 @@ notice_days = 14                          # how long an announced fix stays up a
 update_days = 7                           # how long a big update stays on the home page
 update_min = 20                           # CVEs sharing one vendor page before they count as a big update
 late_hours = 6                            # warn that a news site is down once its copy is this old
+stale_hours = 3                           # every page says it has stopped refreshing after this long: three missed hourly runs
 
 [kev]
 name = "CISA Known Exploited Vulnerabilities"
@@ -36,6 +37,9 @@ url = "https://raw.githubusercontent.com/enisaeu/CNW/main/eukev/eukev.json"
 [nvd]
 name = "NIST National Vulnerability Database"
 url = "https://services.nvd.nist.gov/rest/json/cves/2.0"
+# NVD asks for checks at most every two hours. Runs are hourly and some start a minute or two late, so a copy
+# under 110 minutes old is reused and the bulk reads land two hours apart. Newly exploited CVEs are still looked up each run.
+every_minutes = 110
 
 # Open source packages (npm, PyPI, NuGet, Go and so on). Only advisories GitHub has reviewed, so no malware listings.
 [github]
